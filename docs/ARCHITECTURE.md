@@ -101,8 +101,15 @@ sequenceDiagram
 | `integrations` | `id`, `workspace_id`, `provider` (`notion`, `slack`, `trello`, `gdocs`), `encrypted_token`, `target_config_json`, `auto_sync` |
 | `templates` | `id`, `workspace_id` (`NULL` = global preset), `name`, `system_prompt`, `is_active` |
 | `job_logs` | `id`, `meeting_id`, `workspace_id`, `n8n_execution_id`, `stage`, `status`, `error_message`, `ai_cost_usd`, `created_at` |
-| `plans` | `id`, `name`, `price_idr`, `monthly_minutes`, `max_file_minutes`, `allow_integrations` |
-| `audit_logs` | `id`, `actor_id`, `action`, `target_type`, `target_id`, `metadata_json`, `created_at` |
+| `plans` | `id`, `name`, `price_idr`, `monthly_minutes`, `max_file_minutes`, `retention_days`, `allow_integrations` |
+| `financial_ledger` | `id`, `entry_type` (`income`, `expense`, `refund`), `category`, `workspace_id`, `payment_channel`, `gross_amount_idr`, `tax_idr`, `net_amount_idr`, `status`, `notes`, `recorded_at` |
+| `storage_objects` | `id`, `workspace_id`, `meeting_id`, `object_key`, `size_bytes`, `is_orphan`, `expires_at` |
+| `feature_flags` | `id`, `flag_key`, `is_enabled`, `rollout_scope`, `whitelist_workspace_ids_json` |
+| `announcements` | `id`, `title`, `message`, `alert_type`, `target_role`, `starts_at`, `ends_at`, `is_active` |
+| `support_tickets` | `id`, `workspace_id`, `reporter_id`, `category`, `meeting_id`, `priority`, `status`, `impersonation_expires_at` |
+| `admin_roles` | `id`, `user_id`, `admin_role` (`root_owner`, `devops`, `finance`, `support`), `permissions_json`, `two_factor_enabled` |
+| `api_keys` | `id`, `name`, `key_prefix`, `key_hash`, `rate_limit_rpm`, `is_active`, `last_used_at` |
+| `audit_logs` | `id`, `actor_id`, `action`, `target_type`, `target_id`, `reason`, `metadata_json`, `created_at` |
 
 ---
 
