@@ -1,17 +1,29 @@
 import type {
   ActionItem,
+  CalendarEventItem,
   InvoiceItem,
+  MeetingComment,
+  MeetingFolder,
   MeetingItem,
   MeetingOverviewPoint,
   MeetingTemplate,
+  ShareLinkConfig,
   TaskStatusDistribution,
   TeamMember,
   UserActivityItem,
   UserNavItem,
+  UserSyncLogEntry,
   WorkspaceIntegration,
   WorkspacePlanOption,
   WorkspaceSettings,
 } from "@/types/user";
+
+export const MEETING_FOLDERS: readonly MeetingFolder[] = [
+  "Produk & Sprint",
+  "Klien Enterprise",
+  "Engineering & AI",
+  "Operasional & HR",
+] as const;
 
 export const USER_NAV_ITEMS: readonly UserNavItem[] = [
   { key: "dashboard", label: "Dashboard", href: "/dashboard", icon: "dashboard" },
@@ -27,6 +39,12 @@ export const USER_NAV_ITEMS: readonly UserNavItem[] = [
     href: "/dashboard/todos",
     icon: "todos",
     badge: "36",
+  },
+  {
+    key: "calendar",
+    label: "Calendar & Auto-Join",
+    href: "/dashboard/calendar",
+    icon: "calendar",
   },
   {
     key: "templates",
@@ -97,6 +115,7 @@ export const INITIAL_MEETINGS: readonly MeetingItem[] = [
   {
     id: "mtg-01",
     title: "Weekly Product Sync & Q1 Roadmap",
+    folder: "Produk & Sprint",
     tag: "Product",
     dateLabel: "10 Des 2026 · 09:30 WIB",
     durationMinutes: 42,
@@ -159,6 +178,7 @@ export const INITIAL_MEETINGS: readonly MeetingItem[] = [
   {
     id: "mtg-02",
     title: "Kickoff Klien Enterprise: Bank Nusantara Digital",
+    folder: "Klien Enterprise",
     tag: "Client",
     dateLabel: "09 Des 2026 · 14:00 WIB",
     durationMinutes: 58,
@@ -197,6 +217,7 @@ export const INITIAL_MEETINGS: readonly MeetingItem[] = [
   {
     id: "mtg-03",
     title: "Arsitektur Pipeline n8n & Optimasi Biaya LLM",
+    folder: "Engineering & AI",
     tag: "Engineering",
     dateLabel: "09 Des 2026 · 10:15 WIB",
     durationMinutes: 35,
@@ -226,6 +247,7 @@ export const INITIAL_MEETINGS: readonly MeetingItem[] = [
   {
     id: "mtg-04",
     title: "Kampanye Peluncuran Minutly 2.0 Indonesia",
+    folder: "Produk & Sprint",
     tag: "Marketing",
     dateLabel: "08 Des 2026 · 16:00 WIB",
     durationMinutes: 29,
@@ -244,6 +266,7 @@ export const INITIAL_MEETINGS: readonly MeetingItem[] = [
   {
     id: "mtg-05",
     title: "1-on-1 Evaluasi Onboarding Engineering",
+    folder: "Operasional & HR",
     tag: "HR",
     dateLabel: "07 Des 2026 · 11:00 WIB",
     durationMinutes: 24,
@@ -812,3 +835,119 @@ export const INITIAL_WORKSPACE_SETTINGS: WorkspaceSettings = {
   reminderTime: "08:00",
   autoSyncOnComplete: true,
 };
+
+export const INITIAL_MEETING_COMMENTS: readonly MeetingComment[] = [
+  {
+    id: "cmt-1",
+    meetingId: "mtg-01",
+    authorName: "Rizky Pratama",
+    authorInitials: "RP",
+    authorBg: "bg-blue-600",
+    timestampSec: 52,
+    text: "Presigned URL R2 sudah teruji di staging. @Bima Nugroho siap disambungkan ke Slack OAuth.",
+    createdAtLabel: "10 Des · 10:12 WIB",
+  },
+  {
+    id: "cmt-2",
+    meetingId: "mtg-01",
+    authorName: "Dina Kartika",
+    authorInitials: "DK",
+    authorBg: "bg-rose-500",
+    timestampSec: 124,
+    text: "Siap! Mockup detail rapat & ekspor DOCX sudah selaras dengan panduan desain.",
+    createdAtLabel: "10 Des · 10:25 WIB",
+  },
+];
+
+export const INITIAL_SHARE_CONFIGS: Readonly<Record<string, ShareLinkConfig>> = {
+  "mtg-01": {
+    enabled: true,
+    expiryLabel: "30 Hari",
+    showTranscript: true,
+    pinCode: "",
+  },
+  "mtg-02": {
+    enabled: true,
+    expiryLabel: "7 Hari",
+    showTranscript: false,
+    pinCode: "2026",
+  },
+};
+
+export const INITIAL_CALENDAR_EVENTS: readonly CalendarEventItem[] = [
+  {
+    id: "cal-01",
+    title: "Sprint Review & Demo Integrasi Notion v2",
+    dateLabel: "Kamis, 10 Des 2026",
+    timeRange: "15:00 – 16:00 WIB",
+    platform: "Google Meet",
+    calendarSource: "Google Calendar",
+    meetingUrl: "https://meet.google.com/ark-prod-q1sync",
+    templateName: "Weekly Standup",
+    autoJoin: true,
+    participantsCount: 6,
+  },
+  {
+    id: "cal-02",
+    title: "Follow-Up SLA Bank Nusantara Digital",
+    dateLabel: "Jumat, 11 Des 2026",
+    timeRange: "10:00 – 11:00 WIB",
+    platform: "Zoom",
+    calendarSource: "Google Calendar",
+    meetingUrl: "https://zoom.us/j/9981234560",
+    templateName: "Sales Call",
+    autoJoin: true,
+    participantsCount: 4,
+  },
+  {
+    id: "cal-03",
+    title: "1-on-1 Quarterly Check-In Engineering",
+    dateLabel: "Senin, 14 Des 2026",
+    timeRange: "13:30 – 14:15 WIB",
+    platform: "Microsoft Teams",
+    calendarSource: "Outlook",
+    meetingUrl: "https://teams.microsoft.com/l/meetup-join/arkana-hr",
+    templateName: "1-on-1",
+    autoJoin: false,
+    participantsCount: 2,
+  },
+];
+
+export const INITIAL_USER_SYNC_LOGS: readonly UserSyncLogEntry[] = [
+  {
+    id: "slog-01",
+    meetingTitle: "Weekly Product Sync & Q1 Roadmap",
+    workflow: "WF-2 Distribusi",
+    provider: "Notion & Linear",
+    status: "Sukses",
+    detail: "Halaman notulen + 3 issue teknik dibuat di board MIN-ENG.",
+    timestampLabel: "10 Des · 09:36 WIB",
+  },
+  {
+    id: "slog-02",
+    meetingTitle: "Konfigurasi Cron Reminder Harian",
+    workflow: "WF-3 Reminder",
+    provider: "Slack & WhatsApp",
+    status: "Sukses",
+    detail: "Pengingat H-1 terkirim ke 4 PIC dengan Action Items aktif.",
+    timestampLabel: "10 Des · 08:00 WIB",
+  },
+  {
+    id: "slog-03",
+    meetingTitle: "Kickoff Klien Enterprise: Bank Nusantara Digital",
+    workflow: "WF-2 Distribusi",
+    provider: "Google Docs & Email",
+    status: "Sukses",
+    detail: "Dokumen PDF & ringkasan dikirim ke folder /Minutly/Client Meetings.",
+    timestampLabel: "09 Des · 14:59 WIB",
+  },
+  {
+    id: "slog-04",
+    meetingTitle: "Arsitektur Pipeline n8n & Optimasi Biaya LLM",
+    workflow: "WF-2 Distribusi",
+    provider: "Trello",
+    status: "Menunggu",
+    detail: "Menunggu proses ekstraksi WF-1 selesai sebelum push ke Trello.",
+    timestampLabel: "09 Des · 10:20 WIB",
+  },
+];

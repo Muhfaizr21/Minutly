@@ -4,6 +4,7 @@ import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Calendar,
   CheckSquare,
   CreditCard,
   Crown,
@@ -41,6 +42,8 @@ function SidebarIcon({
       return <FileAudio size={17} className={cls} />;
     case "todos":
       return <CheckSquare size={17} className={cls} />;
+    case "calendar":
+      return <Calendar size={17} className={cls} />;
     case "templates":
       return <LayoutTemplate size={17} className={cls} />;
     case "integrations":
@@ -108,7 +111,7 @@ export function UserSidebar({
           className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#F26522] to-[#FF7F3F] px-4 py-2.5 text-sm font-semibold text-white shadow-sm shadow-orange-500/20 hover:brightness-105 active:scale-[0.99] transition-all cursor-pointer"
         >
           <Plus size={17} strokeWidth={2.5} />
-          <span>+ New Meeting</span>
+          <span>New Meeting</span>
         </button>
 
         {/* Menu Navigasi Role User */}

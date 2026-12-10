@@ -2,6 +2,7 @@ export type UserMenuKey =
   | "dashboard"
   | "meetings"
   | "todos"
+  | "calendar"
   | "templates"
   | "integrations"
   | "team"
@@ -12,6 +13,7 @@ export type UserIconName =
   | "dashboard"
   | "meetings"
   | "todos"
+  | "calendar"
   | "templates"
   | "integrations"
   | "team"
@@ -25,6 +27,12 @@ export interface UserNavItem {
   readonly icon: UserIconName;
   readonly badge?: string;
 }
+
+export type MeetingFolder =
+  | "Produk & Sprint"
+  | "Klien Enterprise"
+  | "Engineering & AI"
+  | "Operasional & HR";
 
 export type MeetingStatus = "Completed" | "Processing" | "Queued" | "Failed";
 export type MeetingLanguage = "ID" | "EN" | "Auto";
@@ -41,6 +49,7 @@ export interface TranscriptSegment {
 export interface MeetingItem {
   readonly id: string;
   readonly title: string;
+  readonly folder: MeetingFolder;
   readonly tag: "Product" | "Client" | "Engineering" | "Marketing" | "HR";
   readonly dateLabel: string;
   readonly durationMinutes: number;
@@ -55,6 +64,47 @@ export interface MeetingItem {
   readonly transcript: readonly TranscriptSegment[];
   readonly syncBadge: "Synced" | "Pending" | "Draft";
   readonly errorMessage?: string;
+}
+
+export interface MeetingComment {
+  readonly id: string;
+  readonly meetingId: string;
+  readonly authorName: string;
+  readonly authorInitials: string;
+  readonly authorBg: string;
+  readonly timestampSec?: number;
+  readonly text: string;
+  readonly createdAtLabel: string;
+}
+
+export interface ShareLinkConfig {
+  readonly enabled: boolean;
+  readonly expiryLabel: "7 Hari" | "30 Hari" | "Tanpa Batas";
+  readonly showTranscript: boolean;
+  readonly pinCode: string;
+}
+
+export interface CalendarEventItem {
+  readonly id: string;
+  readonly title: string;
+  readonly dateLabel: string;
+  readonly timeRange: string;
+  readonly platform: "Google Meet" | "Zoom" | "Microsoft Teams";
+  readonly calendarSource: "Google Calendar" | "Outlook";
+  readonly meetingUrl: string;
+  readonly templateName: string;
+  readonly autoJoin: boolean;
+  readonly participantsCount: number;
+}
+
+export interface UserSyncLogEntry {
+  readonly id: string;
+  readonly meetingTitle: string;
+  readonly workflow: "WF-2 Distribusi" | "WF-3 Reminder";
+  readonly provider: string;
+  readonly status: "Sukses" | "Menunggu" | "Gagal";
+  readonly detail: string;
+  readonly timestampLabel: string;
 }
 
 export type TodoStatus = "To Do" | "In Progress" | "Review" | "Done";

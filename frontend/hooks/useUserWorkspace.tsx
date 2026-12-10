@@ -3,24 +3,33 @@
 import React, { createContext, useContext, useMemo, useState } from "react";
 import {
   INITIAL_ACTION_ITEMS,
+  INITIAL_CALENDAR_EVENTS,
   INITIAL_INTEGRATIONS,
   INITIAL_MEETINGS,
+  INITIAL_MEETING_COMMENTS,
+  INITIAL_SHARE_CONFIGS,
   INITIAL_TEAM_MEMBERS,
   INITIAL_TEMPLATES,
   INITIAL_USER_ACTIVITIES,
+  INITIAL_USER_SYNC_LOGS,
   INITIAL_WORKSPACE_SETTINGS,
   WORKSPACE_PLANS,
 } from "@/lib/user-data";
 import type {
   ActionItem,
+  CalendarEventItem,
+  MeetingComment,
+  MeetingFolder,
   MeetingItem,
   MeetingLanguage,
   MeetingTemplate,
+  ShareLinkConfig,
   TeamMember,
   TeamMemberRole,
   TodoPriority,
   TodoStatus,
   UserActivityItem,
+  UserSyncLogEntry,
   WorkspaceIntegration,
   WorkspacePlanOption,
   WorkspaceSettings,
@@ -28,12 +37,22 @@ import type {
 
 export interface CreateMeetingPayload {
   readonly title: string;
+  readonly folder?: MeetingFolder;
   readonly tag: MeetingItem["tag"];
   readonly language: MeetingLanguage;
   readonly templateName: string;
   readonly durationMinutes: number;
   readonly sourceType: "upload" | "record" | "transcript";
   readonly rawTranscript?: string;
+}
+
+export interface CreateCalendarEventPayload {
+  readonly title: string;
+  readonly dateLabel: string;
+  readonly timeRange: string;
+  readonly platform: CalendarEventItem["platform"];
+  readonly meetingUrl: string;
+  readonly templateName: string;
 }
 
 export interface CreateTodoPayload {
@@ -54,6 +73,11 @@ interface UserWorkspaceContextValue {
   readonly integrations: readonly WorkspaceIntegration[];
   readonly teamMembers: readonly TeamMember[];
   readonly activities: readonly UserActivityItem[];
+  readonly comments: readonly MeetingComment[];
+  readonly shareConfigs: Readonly<Record<string, ShareLinkConfig>>;
+  readonly calendarEvents: readonly CalendarEventItem[];
+  readonly syncLogs: readonly UserSyncLogEntry[];
+  readonly connectedCalendars: { readonly google: boolean; readonly outlook: boolean };
   readonly settings: WorkspaceSettings;
   readonly activePlan: WorkspacePlanOption;
   readonly quotaUsedMinutes: number;
@@ -65,6 +89,7 @@ interface UserWorkspaceContextValue {
   closeNewMeetingModal: () => void;
   createMeeting: (payload: CreateMeetingPayload) => MeetingItem;
   retryFailedMeeting: (meetingId: string) => void;
+  resummarizeMeeting: (meetingId: string, newTemplateName: string) => void;
   updateMeetingSummary: (
     meetingId: string,
     summaryMd: string,
@@ -75,6 +100,15 @@ interface UserWorkspaceContextValue {
     fromSpeakerLabel: string,
     newSpeakerName: string,
   ) => void;
+  addMeetingComment: (
+    meetingId: string,
+    text: string,
+    timestampSec?: number,
+  ) => void;
+  updateShareConfig: (meetingId: string, config: ShareLinkConfig) => void;
+  toggleCalendarAutoJoin: (eventId: string) => void;
+  toggleCalendarSource: (source: "google" | "outlook") => void;
+  addCalendarMeetingLink: (payload: CreateCalendarEventPayload) => void;
   sendMeetingToIntegrations: (meetingId: string) => void;
   createTodo: (payload: CreateTodoPayload) => void;
   updateTodoStatus: (todoId: string, status: TodoStatus) => void;
@@ -129,6 +163,22 @@ export function UserWorkspaceProvider({
   const [activities, setActivities] = useState<readonly UserActivityItem[]>(
     INITIAL_USER_ACTIVITIES,
   );
+  const [comments, setComments] = useState<readonly MeetingComment[]>(
+    INITIAL_MEETING_COMMENTS,
+  );
+  const [shareConfigs, setShareConfigs] = useState<
+    Readonly<Record<string, ShareLinkConfig>>
+  >(INITIAL_SHARE_CONFIGS);
+  const [calendarEvents, setCalendarEvents] = useState<
+    readonly CalendarEventItem[]
+  >(INITIAL_CALENDAR_EVENTS);
+  const [syncLogs, setSyncLogs] = useState<readonly UserSyncLogEntry[]>(
+    INITIAL_USER_SYNC_LOGS,
+  );
+  const [connectedCalendars, setConnectedCalendars] = useState({
+    google: true,
+    outlook: false,
+  });
   const [settings, setSettings] = useState<WorkspaceSettings>(
     INITIAL_WORKSPACE_SETTINGS,
   );
@@ -177,6 +227,7 @@ export function UserWorkspaceProvider({
     const created: MeetingItem = {
       id: newId,
       title: payload.title.trim(),
+      folder: payload.folder ?? "Produk & Sprint",
       tag: payload.tag,
       dateLabel: `${nowLabel} · Baru saja`,
       durationMinutes: payload.durationMinutes,
@@ -515,6 +566,87 @@ export function UserWorkspaceProvider({
     setActivePlanId(planId);
   };
 
+  const resummarizeMeeting = (meetingId: string, newTemplateName: string) => {
+    const matchedTemplate = templates.find((t) => t.name === newTemplateName);
+    setMeetings((prev) =>
+      prev.map((m) => {
+        if (m.id !== meetingId) return m;
+        const focusNote = matchedTemplate
+          ? `Disusun ulang menggunakan template ${newTemplateName}: menyoroti ${matchedTemplate.sections.join(", ")}.`
+          : `Disusun ulang menggunakan template ${newTemplateName}.`;
+        return {
+          ...m,
+          templateName: newTemplateName,
+          summaryMd: `${focusNote} ${m.summaryMd}`,
+        };
+      }),
+    );
+    prependActivity(
+      "Minutly AI (n8n)",
+      "AI",
+      "bg-violet-600",
+      `merangkum ulang notulen memakai template ${newTemplateName}`,
+      "Re-Summarize",
+    );
+  };
+
+  const addMeetingComment = (
+    meetingId: string,
+    text: string,
+    timestampSec?: number,
+  ) => {
+    const clean = text.trim();
+    if (!clean) return;
+    const initials = settings.fullName
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase() ?? "")
+      .join("");
+    const entry: MeetingComment = {
+      id: `cmt-${Date.now()}`,
+      meetingId,
+      authorName: settings.fullName,
+      authorInitials: initials || "NK",
+      authorBg: "bg-orange-500",
+      timestampSec,
+      text: clean,
+      createdAtLabel: "Baru saja",
+    };
+    setComments((prev) => [entry, ...prev]);
+  };
+
+  const updateShareConfig = (meetingId: string, config: ShareLinkConfig) => {
+    setShareConfigs((prev) => ({ ...prev, [meetingId]: config }));
+  };
+
+  const toggleCalendarAutoJoin = (eventId: string) => {
+    setCalendarEvents((prev) =>
+      prev.map((ev) =>
+        ev.id === eventId ? { ...ev, autoJoin: !ev.autoJoin } : ev,
+      ),
+    );
+  };
+
+  const toggleCalendarSource = (source: "google" | "outlook") => {
+    setConnectedCalendars((prev) => ({ ...prev, [source]: !prev[source] }));
+  };
+
+  const addCalendarMeetingLink = (payload: CreateCalendarEventPayload) => {
+    const item: CalendarEventItem = {
+      id: `cal-${Date.now().toString().slice(-4)}`,
+      title: payload.title.trim(),
+      dateLabel: payload.dateLabel,
+      timeRange: payload.timeRange,
+      platform: payload.platform,
+      calendarSource: "Google Calendar",
+      meetingUrl: payload.meetingUrl.trim(),
+      templateName: payload.templateName,
+      autoJoin: true,
+      participantsCount: 4,
+    };
+    setCalendarEvents((prev) => [item, ...prev]);
+  };
+
   const updateWorkspaceSettings = (next: Partial<WorkspaceSettings>) => {
     setSettings((prev) => ({ ...prev, ...next }));
   };
@@ -528,6 +660,11 @@ export function UserWorkspaceProvider({
         integrations,
         teamMembers,
         activities,
+        comments,
+        shareConfigs,
+        calendarEvents,
+        syncLogs,
+        connectedCalendars,
         settings,
         activePlan,
         quotaUsedMinutes,
@@ -539,9 +676,33 @@ export function UserWorkspaceProvider({
         closeNewMeetingModal: () => setIsNewMeetingModalOpen(false),
         createMeeting,
         retryFailedMeeting,
+        resummarizeMeeting,
         updateMeetingSummary,
         bulkRenameSpeaker,
-        sendMeetingToIntegrations,
+        addMeetingComment,
+        updateShareConfig,
+        toggleCalendarAutoJoin,
+        toggleCalendarSource,
+        addCalendarMeetingLink,
+        sendMeetingToIntegrations: (meetingId: string) => {
+          sendMeetingToIntegrations(meetingId);
+          const mtg = meetings.find((m) => m.id === meetingId);
+          const activeNames = integrations
+            .filter((i) => i.isConnected)
+            .slice(0, 2)
+            .map((i) => i.provider)
+            .join(" & ");
+          const newLog: UserSyncLogEntry = {
+            id: `slog-${Date.now()}`,
+            meetingTitle: mtg?.title ?? meetingId,
+            workflow: "WF-2 Distribusi",
+            provider: activeNames || "Notion & Slack",
+            status: "Sukses",
+            detail: "Notulen & daftar Action Items terkirim lewat webhook WF-2.",
+            timestampLabel: "Baru saja",
+          };
+          setSyncLogs((prev) => [newLog, ...prev]);
+        },
         createTodo,
         updateTodoStatus,
         bulkMarkTodosDone,

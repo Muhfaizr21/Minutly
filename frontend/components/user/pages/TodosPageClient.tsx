@@ -3,16 +3,22 @@
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
+  AlertTriangle,
   Bell,
   Check,
   CheckCircle2,
   Download,
+  GripVertical,
   KanbanSquare,
+  Link2,
   ListChecks,
   Plus,
   Send,
+  UserCheck,
 } from "lucide-react";
 import { AdminModal } from "@/components/superadmin/AdminModal";
+import { UserPageHeader } from "@/components/user/shared/UserPageHeader";
+import { UserStatCard } from "@/components/user/shared/UserStatCard";
 import { useUserWorkspace } from "@/hooks/useUserWorkspace";
 import { exportRowsToCsv } from "@/lib/csv-export";
 import { formatDurationMmSs } from "@/lib/meeting-upload";
@@ -82,6 +88,14 @@ export function TodosPageClient() {
     });
   }, [todos, filterTab, globalSearch]);
 
+  const kpis = useMemo(() => {
+    const mine = todos.filter((t) => t.isMine && t.status !== "Done").length;
+    const overdue = todos.filter((t) => t.isOverdue && t.status !== "Done").length;
+    const synced = todos.filter((t) => t.syncStatus === "Synced").length;
+    const done = todos.filter((t) => t.status === "Done").length;
+    return { mine, overdue, synced, done };
+  }, [todos]);
+
   const showToast = (msg: string) => {
     setToastMsg(msg);
     window.setTimeout(() => setToastMsg(null), 3200);
@@ -132,59 +146,90 @@ export function TodosPageClient() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-gray-900">
-            To-Do / Action Items
-          </h1>
-          <p className="mt-0.5 text-xs text-gray-500">
-            Ekstraksi otomatis AI (WF-1) lengkap dengan tautan timestamp rapat,
-            PIC, dan sinkronisasi integrasi n8n.
-          </p>
-        </div>
+      <UserPageHeader
+        breadcrumb="To-Do / Action Items"
+        title="To-Do & Action Items Rapat"
+        description="Ekstraksi otomatis AI (WF-1) lengkap dengan tautan timestamp audio, PIC, geser kartu Kanban, dan dorong ke Notion/Linear/Trello."
+        actions={
+          <>
+            <div className="flex rounded-xl border border-gray-200 bg-white p-1">
+              <button
+                type="button"
+                onClick={() => setViewMode("kanban")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                  viewMode === "kanban"
+                    ? "bg-[#FFF3EC] text-[#F26522]"
+                    : "text-gray-600"
+                }`}
+              >
+                <KanbanSquare size={14} /> Kanban
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("list")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                  viewMode === "list"
+                    ? "bg-[#FFF3EC] text-[#F26522]"
+                    : "text-gray-600"
+                }`}
+              >
+                <ListChecks size={14} /> List
+              </button>
+            </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-xl border border-gray-200 bg-white p-1">
             <button
               type="button"
-              onClick={() => setViewMode("kanban")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
-                viewMode === "kanban"
-                  ? "bg-[#FFF3EC] text-[#F26522]"
-                  : "text-gray-600"
-              }`}
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer"
             >
-              <KanbanSquare size={14} /> Kanban Board
+              <Download size={14} /> CSV
             </button>
+
             <button
               type="button"
-              onClick={() => setViewMode("list")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
-                viewMode === "list"
-                  ? "bg-[#FFF3EC] text-[#F26522]"
-                  : "text-gray-600"
-              }`}
+              onClick={() => setIsAddOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#F26522] to-[#FF7F3F] px-4 py-2 text-xs font-semibold text-white shadow-xs hover:brightness-105 cursor-pointer"
             >
-              <ListChecks size={14} /> List View
+              <Plus size={14} /> Tambah To-Do
             </button>
-          </div>
+          </>
+        }
+      />
 
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer"
-          >
-            <Download size={14} /> CSV
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setIsAddOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#F26522] px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#DD5718] cursor-pointer"
-          >
-            <Plus size={14} /> Tambah To-Do
-          </button>
-        </div>
+      {/* Row 1: 4 Executive KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <UserStatCard
+          label="Total Action Items"
+          value={todos.length}
+          subtitle={`${kpis.done} selesai dikerjakan`}
+          iconGradientClass="bg-gradient-to-br from-[#F26522] to-[#FF8A4C] shadow-orange-500/20"
+          icon={<ListChecks size={20} />}
+        />
+        <UserStatCard
+          label="Tugas Saya Aktif"
+          value={kpis.mine}
+          subtitle="Ditugaskan ke akun Anda"
+          iconGradientClass="bg-gradient-to-br from-blue-500 to-indigo-600 shadow-blue-500/20"
+          icon={<UserCheck size={20} />}
+        />
+        <UserStatCard
+          label="Lewat Tenggat (Overdue)"
+          value={kpis.overdue}
+          subtitle="Dipantau pengingat WF-3"
+          trendLabel={kpis.overdue > 0 ? "Prioritas" : "Aman"}
+          trendTone={kpis.overdue > 0 ? "negative" : "positive"}
+          iconGradientClass="bg-gradient-to-br from-rose-500 to-pink-600 shadow-rose-500/20"
+          icon={<AlertTriangle size={20} />}
+        />
+        <UserStatCard
+          label="Tersinkron ke Eksternal"
+          value={kpis.synced}
+          subtitle="Notion, Linear, Trello, Slack"
+          trendLabel="WF-2 Aktif"
+          trendTone="positive"
+          iconGradientClass="bg-gradient-to-br from-emerald-500 to-teal-600 shadow-emerald-500/20"
+          icon={<Link2 size={20} />}
+        />
       </div>
 
       {/* Info Automated Reminder n8n WF-3 */}
@@ -204,7 +249,7 @@ export function TodosPageClient() {
       ) : null}
 
       {/* Filter Tabs + Bulk Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-200/70 bg-white p-3.5 shadow-2xs">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-200/80 bg-white p-3.5 shadow-2xs">
         <div className="flex flex-wrap gap-1.5">
           {(
             [
@@ -323,7 +368,7 @@ export function TodosPageClient() {
                   </div>
                 </div>
 
-                <div className="space-y-2.5 min-h-[80px]">
+                <div className="space-y-2.5 min-h-[110px]">
                   {colTodos.map((item) => (
                     <div
                       key={item.id}
@@ -337,7 +382,7 @@ export function TodosPageClient() {
                         setDraggedTodoId(null);
                         setDragOverStatus(null);
                       }}
-                      className={`rounded-xl border border-white bg-white p-3.5 shadow-2xs transition-all cursor-grab active:cursor-grabbing ${
+                      className={`rounded-xl border border-white bg-white p-3.5 shadow-2xs transition-all cursor-grab active:cursor-grabbing hover:shadow-sm ${
                         draggedTodoId === item.id ? "opacity-50 scale-[0.98]" : ""
                       }`}
                     >
@@ -353,6 +398,10 @@ export function TodosPageClient() {
                             {item.title}
                           </span>
                         </label>
+                        <GripVertical
+                          size={14}
+                          className="shrink-0 text-gray-300"
+                        />
                       </div>
 
                       <p className="mt-1.5 text-[11px] text-gray-500 line-clamp-2">
@@ -376,13 +425,22 @@ export function TodosPageClient() {
                         </span>
                       </div>
 
-                      <div className="mt-3 flex items-center justify-between border-t border-gray-100 pt-2">
-                        <Link
-                          href={`/dashboard/meetings/${item.meetingId}`}
-                          className="text-[10px] font-mono font-semibold text-gray-500 hover:text-[#F26522]"
-                        >
-                          @{formatDurationMmSs(item.timestampSec)}
-                        </Link>
+                      <div className="mt-3 flex items-center justify-between border-t border-gray-100 pt-2.5">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            title={item.assigneeName}
+                            className={`flex h-5 w-5 items-center justify-center rounded-full text-[9px] font-bold text-white ${item.assigneeColor}`}
+                          >
+                            {item.assigneeInitials}
+                          </span>
+                          <Link
+                            href={`/dashboard/meetings/${item.meetingId}`}
+                            className="text-[10px] font-mono font-semibold text-gray-500 hover:text-[#F26522]"
+                          >
+                            @{formatDurationMmSs(item.timestampSec)}
+                          </Link>
+                        </div>
+
                         <select
                           value={item.status}
                           onChange={(e) =>
@@ -402,13 +460,19 @@ export function TodosPageClient() {
                       </div>
                     </div>
                   ))}
+
+                  {colTodos.length === 0 ? (
+                    <div className="flex h-20 items-center justify-center rounded-xl border border-dashed border-gray-300/80 text-[11px] font-medium text-gray-400">
+                      Geser kartu ke sini
+                    </div>
+                  ) : null}
                 </div>
               </div>
             );
           })}
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-2xl border border-gray-200/70 bg-white shadow-2xs">
+        <div className="overflow-x-auto rounded-2xl border border-gray-200/80 bg-white shadow-2xs">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-gray-100 bg-gray-50/80 text-[11px] font-bold text-gray-500 uppercase">
