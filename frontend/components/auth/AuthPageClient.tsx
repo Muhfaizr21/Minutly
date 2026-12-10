@@ -2,8 +2,9 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, CheckCircle2, Eye, EyeOff } from "lucide-react";
+import { loginWithBackend, registerWithBackend } from "@/lib/api-client";
 import {
   hasValidationErrors,
   MIN_PASSWORD_LENGTH,
@@ -29,6 +30,7 @@ const INPUT_CLASS =
   "w-full h-11 rounded-xl bg-[#16161A] border border-white/[0.08] px-3.5 text-sm text-white placeholder:text-white/35 focus:border-purple-400/60 focus:bg-[#1B1B20] focus:outline-none transition-colors";
 
 export function AuthPageClient() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const urlMode: AuthMode =
     searchParams.get("mode") === "signup" ? "signup" : "login";
@@ -70,7 +72,7 @@ export function AuthPageClient() {
     );
   };
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const validationErrors = validateAuthForm(values, mode);
     if (hasValidationErrors(validationErrors)) {
@@ -79,11 +81,69 @@ export function AuthPageClient() {
     }
 
     setErrors({});
-    setStatusMessage(
-      mode === "login"
-        ? `Siap masuk sebagai ${values.email.trim()} (menunggu koneksi backend Golang MVC).`
-        : `Akun ${values.firstName.trim()} siap didaftarkan (menunggu koneksi backend Golang MVC).`,
-    );
+    try {
+      const response =
+        mode === "login"
+          ? await loginWithBackend(values.email.trim(), values.password)
+          : await registerWithBackend({
+              firstName: values.firstName.trim(),
+              lastName: values.lastName.trim(),
+              email: values.email.trim(),
+              password: values.password,
+            });
+
+      if (!response.success || !response.data) {
+        setStatusMessage(response.error ?? "Gagal memproses autentikasi.");
+        return;
+      }
+
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(
+          "minutly_token",
+          response.data.accessToken,
+        );
+        window.localStorage.setItem(
+          "minutly_user",
+          JSON.stringify(response.data.user),
+        );
+      }
+
+      setStatusMessage(
+        response.message ?? "Autentikasi berhasil. Mengalihkan ke Workspace...",
+      );
+      router.push(response.data.redirectTo || "/dashboard");
+    } catch {
+      setStatusMessage(
+        "Backend Golang belum aktif di http://localhost:8080. Jalankan server backend terlebih dahulu.",
+      );
+    }
+  };
+
+  const handleStagingLogin = async (email: string, password: string) => {
+    setValues((prev) => ({ ...prev, email, password }));
+    setErrors({});
+    try {
+      const response = await loginWithBackend(email, password);
+      if (!response.success || !response.data) {
+        setStatusMessage(response.error ?? "Gagal masuk dengan akun staging.");
+        return;
+      }
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem("minutly_token", response.data.accessToken);
+        window.localStorage.setItem(
+          "minutly_user",
+          JSON.stringify(response.data.user),
+        );
+      }
+      setStatusMessage(
+        response.message ?? "Login staging berhasil. Mengalihkan...",
+      );
+      router.push(response.data.redirectTo || "/dashboard");
+    } catch {
+      setStatusMessage(
+        "Backend Golang belum aktif di http://localhost:8080. Jalankan server backend terlebih dahulu.",
+      );
+    }
   };
 
   const isSignup = mode === "signup";
@@ -282,6 +342,35 @@ export function AuthPageClient() {
               {isSignup ? "Daftar Sekarang" : "Masuk"}
             </button>
           </form>
+
+          {/* Staging Quick Access Buttons */}
+          {!isSignup ? (
+            <div className="mt-5 rounded-xl border border-white/10 bg-white/[0.03] p-3">
+              <p className="mb-2 text-center text-[11px] font-medium text-white/50">
+                Akun Staging (Uji Coba Cepat)
+              </p>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleStagingLogin("nadia@arkana.id", "Minutly123!")
+                  }
+                  className="h-9 rounded-lg border border-white/15 bg-white/[0.05] px-3 text-xs font-semibold text-white hover:bg-white/10 transition-colors cursor-pointer"
+                >
+                  User (Nadia)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleStagingLogin("superadmin@minutly.id", "Minutly123!")
+                  }
+                  className="h-9 rounded-lg border border-purple-400/35 bg-purple-500/15 px-3 text-xs font-semibold text-purple-200 hover:bg-purple-500/25 transition-colors cursor-pointer"
+                >
+                  Superadmin
+                </button>
+              </div>
+            </div>
+          ) : null}
 
           {/* Toggle Login / Sign Up */}
           <p className="mt-5 text-center text-xs text-white/55">

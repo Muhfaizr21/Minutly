@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Bell,
   CheckSquare,
   ChevronDown,
+  Database,
   FileAudio,
   Menu,
   Mic,
@@ -14,6 +15,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import { checkBackendHealth } from "@/lib/api-client";
 import { useUserWorkspace } from "@/hooks/useUserWorkspace";
 import { formatDurationMmSs } from "@/lib/meeting-upload";
 
@@ -31,6 +33,25 @@ export function UserTopbar({ onOpenMobileSidebar }: UserTopbarProps) {
     openNewMeetingModal,
   } = useUserWorkspace();
   const [notifOpen, setNotifOpen] = useState(false);
+  const [backendConnected, setBackendConnected] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    checkBackendHealth()
+      .then((res) => {
+        if (mounted) {
+          setBackendConnected(
+            res.success && res.data?.databaseStatus === "connected",
+          );
+        }
+      })
+      .catch(() => {
+        if (mounted) setBackendConnected(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const overdueTodos = todos.filter((t) => t.isOverdue && t.status !== "Done");
   const processingMeetings = meetings.filter(
@@ -202,6 +223,22 @@ export function UserTopbar({ onOpenMobileSidebar }: UserTopbarProps) {
       </div>
 
       <div className="flex items-center gap-2 sm:gap-3">
+        <span
+          title="Status koneksi Next.js -> Golang MVC -> PostgreSQL minutly"
+          className={`hidden lg:inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold ${
+            backendConnected
+              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+              : "border-gray-200 bg-gray-50 text-gray-500"
+          }`}
+        >
+          <Database size={12} />
+          {backendConnected === null
+            ? "Memeriksa API..."
+            : backendConnected
+              ? "Go API & PostgreSQL Aktif"
+              : "Mode Lokal (API Off)"}
+        </span>
+
         <button
           type="button"
           onClick={openNewMeetingModal}
