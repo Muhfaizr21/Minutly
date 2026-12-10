@@ -2,20 +2,23 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Bell,
   CheckSquare,
   ChevronDown,
   Database,
   FileAudio,
+  LifeBuoy,
+  LogOut,
   Menu,
   Mic,
   Search,
-  ShieldCheck,
   Sparkles,
   X,
 } from "lucide-react";
-import { checkBackendHealth } from "@/lib/api-client";
+import { checkBackendHealth, clearAuthSession } from "@/lib/api-client";
+import { AdminModal } from "@/components/superadmin/AdminModal";
 import { useUserWorkspace } from "@/hooks/useUserWorkspace";
 import { formatDurationMmSs } from "@/lib/meeting-upload";
 
@@ -24,6 +27,7 @@ interface UserTopbarProps {
 }
 
 export function UserTopbar({ onOpenMobileSidebar }: UserTopbarProps) {
+  const router = useRouter();
   const {
     globalSearch,
     setGlobalSearch,
@@ -31,8 +35,15 @@ export function UserTopbar({ onOpenMobileSidebar }: UserTopbarProps) {
     meetings,
     settings,
     openNewMeetingModal,
+    submitSupportTicket,
   } = useUserWorkspace();
+
   const [notifOpen, setNotifOpen] = useState(false);
+  const [ticketOpen, setTicketOpen] = useState(false);
+  const [ticketCategory, setTicketCategory] = useState("Billing & Kuota");
+  const [ticketPriority, setTicketPriority] = useState("medium");
+  const [ticketMessage, setTicketMessage] = useState("");
+  const [ticketSent, setTicketSent] = useState(false);
   const [backendConnected, setBackendConnected] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -119,6 +130,29 @@ export function UserTopbar({ onOpenMobileSidebar }: UserTopbarProps) {
   const showSearchPopover =
     globalSearch.trim().length >= 2 &&
     (searchHits.transcriptHits.length > 0 || searchHits.todoHits.length > 0);
+
+  const handleLogout = () => {
+    clearAuthSession();
+    router.replace("/login");
+  };
+
+  const handleTicketSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ticketMessage.trim()) return;
+    const ok = await submitSupportTicket(
+      ticketCategory,
+      ticketPriority,
+      ticketMessage.trim(),
+    );
+    if (ok) {
+      setTicketSent(true);
+      setTicketMessage("");
+      window.setTimeout(() => {
+        setTicketSent(false);
+        setTicketOpen(false);
+      }, 1500);
+    }
+  };
 
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-orange-100/70 bg-white/95 backdrop-blur px-4 sm:px-6">
@@ -222,10 +256,10 @@ export function UserTopbar({ onOpenMobileSidebar }: UserTopbarProps) {
         </div>
       </div>
 
-      <div className="flex items-center gap-2 sm:gap-3">
+      <div className="flex items-center gap-2 sm:gap-2.5">
         <span
           title="Status koneksi Next.js -> Golang MVC -> PostgreSQL minutly"
-          className={`hidden lg:inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold ${
+          className={`hidden xl:inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold ${
             backendConnected
               ? "border-emerald-200 bg-emerald-50 text-emerald-700"
               : "border-gray-200 bg-gray-50 text-gray-500"
@@ -236,7 +270,7 @@ export function UserTopbar({ onOpenMobileSidebar }: UserTopbarProps) {
             ? "Memeriksa API..."
             : backendConnected
               ? "Go API & PostgreSQL Aktif"
-              : "Mode Lokal (API Off)"}
+              : "API Terputus"}
         </span>
 
         <button
@@ -246,6 +280,16 @@ export function UserTopbar({ onOpenMobileSidebar }: UserTopbarProps) {
         >
           <Mic size={14} />
           <span>Rekam Cepat</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTicketOpen(true)}
+          title="Kirim Tiket Bantuan ke Tim Dukungan"
+          className="hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-gray-200/80 bg-white px-2.5 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-50 cursor-pointer"
+        >
+          <LifeBuoy size={14} className="text-[#F26522]" />
+          <span className="hidden lg:inline">Bantuan</span>
         </button>
 
         <div className="relative">
@@ -267,10 +311,10 @@ export function UserTopbar({ onOpenMobileSidebar }: UserTopbarProps) {
             <div className="absolute right-0 mt-2 w-80 rounded-2xl border border-gray-200 bg-white p-4 shadow-xl z-40">
               <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
                 <h4 className="text-xs font-bold text-gray-900">
-                  Notifikasi &amp; Pengingat n8n
+                  Notifikasi &amp; Pengingat
                 </h4>
                 <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#F26522]">
-                  <Sparkles size={11} /> WF-3 Aktif
+                  <Sparkles size={11} /> Real-Time DB
                 </span>
               </div>
               <div className="mt-3 space-y-2.5 max-h-60 overflow-y-auto">
@@ -300,7 +344,7 @@ export function UserTopbar({ onOpenMobileSidebar }: UserTopbarProps) {
                       {mtg.status}: {mtg.title}
                     </p>
                     <p className="mt-0.5 text-[11px] text-gray-600">
-                      Workflow WF-1 sedang mengekstrak notulen.
+                      Sedang diproses di mesin internal.
                     </p>
                   </Link>
                 ))}
@@ -315,20 +359,11 @@ export function UserTopbar({ onOpenMobileSidebar }: UserTopbarProps) {
         </div>
 
         <Link
-          href="/superadmin"
-          title="Pindah ke Console Superadmin"
-          className="hidden xl:inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-gray-50 px-2.5 py-1.5 text-[11px] font-semibold text-gray-600 hover:bg-gray-100"
-        >
-          <ShieldCheck size={13} className="text-gray-500" />
-          <span>Superadmin</span>
-        </Link>
-
-        <Link
           href="/dashboard/settings"
-          className="flex items-center gap-2.5 rounded-xl border border-transparent py-1 pl-1 pr-2 hover:border-gray-200 hover:bg-gray-50 transition-colors"
+          className="flex items-center gap-2 rounded-xl border border-transparent py-1 pl-1 pr-2 hover:border-gray-200 hover:bg-gray-50 transition-colors"
         >
           <span className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-[#F26522] to-amber-500 text-xs font-bold text-white shadow-xs">
-            {initials || "NK"}
+            {initials || "MN"}
           </span>
           <div className="hidden sm:block text-left leading-tight">
             <p className="text-xs font-bold text-gray-900">
@@ -341,7 +376,94 @@ export function UserTopbar({ onOpenMobileSidebar }: UserTopbarProps) {
             className="hidden sm:block text-gray-400"
           />
         </Link>
+
+        <button
+          type="button"
+          onClick={handleLogout}
+          title="Keluar Sesi Akun"
+          className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50/70 px-2.5 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-100 cursor-pointer"
+        >
+          <LogOut size={14} />
+          <span className="hidden md:inline">Keluar</span>
+        </button>
       </div>
+
+      <AdminModal
+        isOpen={ticketOpen}
+        title="Kirim Tiket Bantuan ke Superadmin"
+        description="Laporan langsung masuk ke antrean Dukungan & Impersonasi platform Minutly."
+        onClose={() => setTicketOpen(false)}
+      >
+        <form onSubmit={handleTicketSubmit} className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1">
+                Kategori Kendala
+              </label>
+              <select
+                value={ticketCategory}
+                onChange={(e) => setTicketCategory(e.target.value)}
+                className="h-9 w-full rounded-lg border border-gray-200 px-2.5 text-xs"
+              >
+                <option value="Billing & Kuota">Billing &amp; Kuota</option>
+                <option value="Transkripsi Error">Transkripsi Error</option>
+                <option value="Sinkronisasi OAuth">Sinkronisasi OAuth</option>
+                <option value="Bug UI">Bug UI</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1">
+                Prioritas
+              </label>
+              <select
+                value={ticketPriority}
+                onChange={(e) => setTicketPriority(e.target.value)}
+                className="h-9 w-full rounded-lg border border-gray-200 px-2.5 text-xs"
+              >
+                <option value="low">Rendah</option>
+                <option value="medium">Sedang</option>
+                <option value="high">Tinggi</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-gray-700 mb-1">
+              Detail Kendala / Error
+            </label>
+            <textarea
+              rows={3}
+              required
+              value={ticketMessage}
+              onChange={(e) => setTicketMessage(e.target.value)}
+              placeholder="Jelaskan kendala atau ID rapat yang bermasalah..."
+              className="w-full rounded-lg border border-gray-200 p-2.5 text-xs"
+            />
+          </div>
+
+          {ticketSent ? (
+            <p className="text-xs font-semibold text-emerald-700">
+              Tiket berhasil dikirim ke Superadmin!
+            </p>
+          ) : null}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setTicketOpen(false)}
+              className="rounded-lg border border-gray-200 px-3.5 py-2 text-xs font-semibold text-gray-600 cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="rounded-lg bg-[#F26522] px-4 py-2 text-xs font-bold text-white cursor-pointer"
+            >
+              Kirim Tiket
+            </button>
+          </div>
+        </form>
+      </AdminModal>
     </header>
   );
 }

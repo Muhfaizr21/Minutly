@@ -1,27 +1,59 @@
 "use client";
 
-import React, { createContext, useContext, useMemo, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import {
-  INITIAL_ACTION_ITEMS,
-  INITIAL_CALENDAR_EVENTS,
-  INITIAL_INTEGRATIONS,
-  INITIAL_MEETINGS,
-  INITIAL_MEETING_COMMENTS,
-  INITIAL_SHARE_CONFIGS,
-  INITIAL_TEAM_MEMBERS,
-  INITIAL_TEMPLATES,
-  INITIAL_USER_ACTIVITIES,
-  INITIAL_USER_SYNC_LOGS,
-  INITIAL_WORKSPACE_SETTINGS,
-  WORKSPACE_PLANS,
-} from "@/lib/user-data";
+  apiAddCalendarEvent,
+  apiAddMeetingComment,
+  apiBulkAssignTodos,
+  apiBulkSyncTodos,
+  apiBulkTodosDone,
+  apiChangePlan,
+  apiCreateMeeting,
+  apiCreateSupportTicket,
+  apiCreateTemplate,
+  apiCreateTodo,
+  apiInviteTeamMember,
+  apiRemoveMember,
+  apiRenameSpeaker,
+  apiRequestQuota,
+  apiResummarizeMeeting,
+  apiRetryMeeting,
+  apiSyncMeeting,
+  apiToggleCalendarAutoJoin,
+  apiToggleCalendarSource,
+  apiToggleIntegrationAutoSync,
+  apiToggleIntegrationConnection,
+  apiUpdateMemberRole,
+  apiUpdatePassword,
+  apiUpdateProfileSettings,
+  apiUpdateShareConfig,
+  apiUpdateMeetingSummary,
+  apiUpdateTodoStatus,
+  fetchUserBootstrap,
+  type BootstrapAnnouncement,
+  type BootstrapCurrentUser,
+  type BootstrapPlanOption,
+  type BootstrapSystemPolicy,
+  type QuotaRequestRecord,
+  type UserBootstrapData,
+  type UserSupportTicketRecord,
+} from "@/lib/user-api";
 import type {
   ActionItem,
   CalendarEventItem,
+  InvoiceItem,
   MeetingComment,
   MeetingFolder,
   MeetingItem,
   MeetingLanguage,
+  MeetingOverviewPoint,
   MeetingTemplate,
   ShareLinkConfig,
   TeamMember,
@@ -66,7 +98,34 @@ export interface CreateTodoPayload {
   readonly categoryTag: string;
 }
 
+const FALLBACK_PLAN: BootstrapPlanOption = {
+  id: "free",
+  name: "Starter Free",
+  priceIdr: 0,
+  priceLabel: "Rp 0 / bulan",
+  monthlyMinutes: 120,
+  maxFileMinutes: 30,
+  retentionDays: 7,
+  features: [],
+};
+
+const FALLBACK_SETTINGS: WorkspaceSettings = {
+  fullName: "Pengguna Minutly",
+  jobTitle: "Anggota Workspace",
+  email: "",
+  workspaceName: "Workspace",
+  defaultLanguage: "Auto",
+  timezone: "WIB (Asia/Jakarta)",
+  dailyReminderEnabled: true,
+  reminderTime: "08:00",
+  autoSyncOnComplete: false,
+};
+
 interface UserWorkspaceContextValue {
+  readonly isLoading: boolean;
+  readonly isSuspended: boolean;
+  readonly errorBanner: string | null;
+  readonly currentUser: BootstrapCurrentUser | null;
   readonly meetings: readonly MeetingItem[];
   readonly todos: readonly ActionItem[];
   readonly templates: readonly MeetingTemplate[];
@@ -79,645 +138,525 @@ interface UserWorkspaceContextValue {
   readonly syncLogs: readonly UserSyncLogEntry[];
   readonly connectedCalendars: { readonly google: boolean; readonly outlook: boolean };
   readonly settings: WorkspaceSettings;
-  readonly activePlan: WorkspacePlanOption;
+  readonly activePlan: BootstrapPlanOption;
+  readonly plans: readonly BootstrapPlanOption[];
   readonly quotaUsedMinutes: number;
   readonly quotaLimitMinutes: number;
+  readonly dailyQuotaSeries: readonly { readonly day: string; readonly minutes: number }[];
+  readonly overviewSeries: Readonly<Record<string, readonly MeetingOverviewPoint[]>>;
+  readonly invoices: readonly InvoiceItem[];
+  readonly announcements: readonly BootstrapAnnouncement[];
+  readonly featureFlags: Readonly<Record<string, boolean>>;
+  readonly systemPolicy: BootstrapSystemPolicy;
+  readonly quotaRequests: readonly QuotaRequestRecord[];
+  readonly supportTickets: readonly UserSupportTicketRecord[];
   readonly globalSearch: string;
   readonly isNewMeetingModalOpen: boolean;
+  clearErrorBanner: () => void;
+  refreshBootstrap: () => Promise<void>;
   setGlobalSearch: (value: string) => void;
   openNewMeetingModal: () => void;
   closeNewMeetingModal: () => void;
-  createMeeting: (payload: CreateMeetingPayload) => MeetingItem;
-  retryFailedMeeting: (meetingId: string) => void;
-  resummarizeMeeting: (meetingId: string, newTemplateName: string) => void;
+  createMeeting: (payload: CreateMeetingPayload) => Promise<MeetingItem | null>;
+  retryFailedMeeting: (meetingId: string) => Promise<void>;
+  resummarizeMeeting: (meetingId: string, newTemplateName: string) => Promise<void>;
   updateMeetingSummary: (
     meetingId: string,
     summaryMd: string,
     decisions: readonly string[],
-  ) => void;
+  ) => Promise<void>;
   bulkRenameSpeaker: (
     meetingId: string,
     fromSpeakerLabel: string,
     newSpeakerName: string,
-  ) => void;
+  ) => Promise<void>;
   addMeetingComment: (
     meetingId: string,
     text: string,
     timestampSec?: number,
-  ) => void;
-  updateShareConfig: (meetingId: string, config: ShareLinkConfig) => void;
-  toggleCalendarAutoJoin: (eventId: string) => void;
-  toggleCalendarSource: (source: "google" | "outlook") => void;
-  addCalendarMeetingLink: (payload: CreateCalendarEventPayload) => void;
-  sendMeetingToIntegrations: (meetingId: string) => void;
-  createTodo: (payload: CreateTodoPayload) => void;
-  updateTodoStatus: (todoId: string, status: TodoStatus) => void;
-  bulkMarkTodosDone: (todoIds: readonly string[]) => void;
-  bulkAssignTodos: (todoIds: readonly string[], assigneeId: string) => void;
-  bulkSyncTodos: (todoIds: readonly string[]) => void;
+  ) => Promise<void>;
+  updateShareConfig: (meetingId: string, config: ShareLinkConfig) => Promise<void>;
+  toggleCalendarAutoJoin: (eventId: string) => Promise<void>;
+  toggleCalendarSource: (source: "google" | "outlook") => Promise<void>;
+  addCalendarMeetingLink: (payload: CreateCalendarEventPayload) => Promise<void>;
+  sendMeetingToIntegrations: (meetingId: string) => Promise<void>;
+  createTodo: (payload: CreateTodoPayload) => Promise<void>;
+  updateTodoStatus: (todoId: string, status: TodoStatus) => Promise<void>;
+  bulkMarkTodosDone: (todoIds: readonly string[]) => Promise<void>;
+  bulkAssignTodos: (todoIds: readonly string[], assigneeId: string) => Promise<void>;
+  bulkSyncTodos: (todoIds: readonly string[]) => Promise<void>;
   createTemplate: (
     template: Omit<MeetingTemplate, "id" | "category" | "usageCount">,
-  ) => void;
+  ) => Promise<void>;
   toggleIntegrationConnection: (
     integrationId: string,
     targetLabel?: string,
-  ) => void;
-  toggleIntegrationAutoSync: (integrationId: string) => void;
-  inviteTeamMember: (name: string, email: string, title: string, role: TeamMemberRole) => void;
-  updateMemberRole: (memberId: string, role: TeamMemberRole) => void;
-  removeTeamMember: (memberId: string) => void;
-  changeWorkspacePlan: (planId: WorkspacePlanOption["id"]) => void;
-  updateWorkspaceSettings: (next: Partial<WorkspaceSettings>) => void;
+  ) => Promise<void>;
+  toggleIntegrationAutoSync: (integrationId: string) => Promise<void>;
+  inviteTeamMember: (
+    name: string,
+    email: string,
+    title: string,
+    role: TeamMemberRole,
+  ) => Promise<void>;
+  updateMemberRole: (memberId: string, role: TeamMemberRole) => Promise<void>;
+  removeTeamMember: (memberId: string) => Promise<void>;
+  changeWorkspacePlan: (
+    planId: WorkspacePlanOption["id"],
+    couponCode?: string,
+  ) => Promise<boolean>;
+  requestQuotaMinutes: (minutes: number, reason: string) => Promise<boolean>;
+  updateWorkspaceSettings: (next: Partial<WorkspaceSettings>) => Promise<boolean>;
+  updateAccountPassword: (
+    currentPassword: string,
+    newPassword: string,
+  ) => Promise<{ readonly ok: boolean; readonly error?: string }>;
+  submitSupportTicket: (
+    category: string,
+    priority: string,
+    message: string,
+  ) => Promise<boolean>;
 }
 
 const UserWorkspaceContext = createContext<UserWorkspaceContextValue | null>(
   null,
 );
 
-function formatDueShort(isoDate: string): string {
-  const parsed = new Date(isoDate);
-  if (Number.isNaN(parsed.getTime())) return isoDate;
-  return parsed.toLocaleDateString("id-ID", { day: "2-digit", month: "short" });
-}
+const DEFAULT_OVERVIEW_SERIES: Readonly<Record<string, readonly MeetingOverviewPoint[]>> = {
+  "Minggu Ini": [],
+  "Bulan Ini": [],
+  "Kuartal Ini": [],
+};
 
 export function UserWorkspaceProvider({
   children,
 }: {
   readonly children: React.ReactNode;
 }) {
-  const [meetings, setMeetings] = useState<readonly MeetingItem[]>(
-    INITIAL_MEETINGS,
-  );
-  const [todos, setTodos] = useState<readonly ActionItem[]>(
-    INITIAL_ACTION_ITEMS,
-  );
-  const [templates, setTemplates] = useState<readonly MeetingTemplate[]>(
-    INITIAL_TEMPLATES,
-  );
-  const [integrations, setIntegrations] = useState<
-    readonly WorkspaceIntegration[]
-  >(INITIAL_INTEGRATIONS);
-  const [teamMembers, setTeamMembers] = useState<readonly TeamMember[]>(
-    INITIAL_TEAM_MEMBERS,
-  );
-  const [activities, setActivities] = useState<readonly UserActivityItem[]>(
-    INITIAL_USER_ACTIVITIES,
-  );
-  const [comments, setComments] = useState<readonly MeetingComment[]>(
-    INITIAL_MEETING_COMMENTS,
-  );
-  const [shareConfigs, setShareConfigs] = useState<
-    Readonly<Record<string, ShareLinkConfig>>
-  >(INITIAL_SHARE_CONFIGS);
-  const [calendarEvents, setCalendarEvents] = useState<
-    readonly CalendarEventItem[]
-  >(INITIAL_CALENDAR_EVENTS);
-  const [syncLogs, setSyncLogs] = useState<readonly UserSyncLogEntry[]>(
-    INITIAL_USER_SYNC_LOGS,
-  );
-  const [connectedCalendars, setConnectedCalendars] = useState({
-    google: true,
-    outlook: false,
-  });
-  const [settings, setSettings] = useState<WorkspaceSettings>(
-    INITIAL_WORKSPACE_SETTINGS,
-  );
-  const [activePlanId, setActivePlanId] =
-    useState<WorkspacePlanOption["id"]>("pro");
-  const [quotaUsedMinutes, setQuotaUsedMinutes] = useState<number>(260);
+  const [bootstrap, setBootstrap] = useState<UserBootstrapData | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isSuspended, setIsSuspended] = useState<boolean>(false);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [globalSearch, setGlobalSearch] = useState<string>("");
   const [isNewMeetingModalOpen, setIsNewMeetingModalOpen] =
     useState<boolean>(false);
 
-  const activePlan = useMemo(
-    () =>
-      WORKSPACE_PLANS.find((plan) => plan.id === activePlanId) ??
-      WORKSPACE_PLANS[1],
-    [activePlanId],
+  const applyBootstrap = useCallback((data: UserBootstrapData) => {
+    setBootstrap(data);
+    setIsSuspended(false);
+  }, []);
+
+  const refreshBootstrap = useCallback(async () => {
+    try {
+      const res = await fetchUserBootstrap();
+      if (!res.success || !res.data) {
+        if (res.error?.includes("WORKSPACE_SUSPENDED")) {
+          setIsSuspended(true);
+        }
+        setErrorBanner(res.error ?? "Gagal memuat data workspace");
+        return;
+      }
+      applyBootstrap(res.data);
+    } catch {
+      setErrorBanner("Tidak dapat terhubung ke server Golang MVC API.");
+    }
+  }, [applyBootstrap]);
+
+  useEffect(() => {
+    let active = true;
+    fetchUserBootstrap()
+      .then((res) => {
+        if (!active) return;
+        if (!res.success || !res.data) {
+          if (res.error?.includes("WORKSPACE_SUSPENDED")) {
+            setIsSuspended(true);
+          }
+          setErrorBanner(res.error ?? "Gagal memuat data workspace");
+          return;
+        }
+        applyBootstrap(res.data);
+      })
+      .catch(() => {
+        if (!active) return;
+        setErrorBanner("Gagal terhubung ke server Golang MVC.");
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [applyBootstrap]);
+
+  const runAction = useCallback(
+    async (
+      fn: () => Promise<{ readonly success: boolean; readonly error?: string }>,
+    ): Promise<boolean> => {
+      setErrorBanner(null);
+      try {
+        const res = await fn();
+        if (!res.success) {
+          setErrorBanner(res.error ?? "Permintaan gagal diproses");
+          return false;
+        }
+        await refreshBootstrap();
+        return true;
+      } catch {
+        setErrorBanner("Gagal berkomunikasi dengan server API");
+        return false;
+      }
+    },
+    [refreshBootstrap],
   );
 
-  const prependActivity = (
-    actorName: string,
-    actorInitials: string,
-    actorBg: string,
-    actionText: string,
-    targetLabel: string,
-  ) => {
-    const entry: UserActivityItem = {
-      id: `act-${Date.now()}`,
-      actorName,
-      actorInitials,
-      actorBg,
-      actionText,
-      targetLabel,
-      timeAgo: "Baru saja",
-    };
-    setActivities((prev) => [entry, ...prev.slice(0, 9)]);
-  };
+  const createMeeting = useCallback(
+    async (payload: CreateMeetingPayload): Promise<MeetingItem | null> => {
+      setErrorBanner(null);
+      try {
+        const res = await apiCreateMeeting(payload);
+        if (!res.success || !res.data) {
+          setErrorBanner(res.error ?? "Gagal membuat rapat");
+          return null;
+        }
+        await refreshBootstrap();
+        return res.data;
+      } catch {
+        setErrorBanner("Gagal mengirim rapat ke server API");
+        return null;
+      }
+    },
+    [refreshBootstrap],
+  );
 
-  const createMeeting = (payload: CreateMeetingPayload): MeetingItem => {
-    const newId = `mtg-${Date.now().toString().slice(-4)}`;
-    const nowLabel = new Date().toLocaleDateString("id-ID", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-    });
+  const retryFailedMeeting = useCallback(
+    async (meetingId: string) => {
+      await runAction(() => apiRetryMeeting(meetingId));
+    },
+    [runAction],
+  );
 
-    const isDirectTranscript = payload.sourceType === "transcript";
-    const created: MeetingItem = {
-      id: newId,
-      title: payload.title.trim(),
-      folder: payload.folder ?? "Produk & Sprint",
-      tag: payload.tag,
-      dateLabel: `${nowLabel} · Baru saja`,
-      durationMinutes: payload.durationMinutes,
-      durationSec: payload.durationMinutes * 60,
-      language: payload.language,
-      templateName: payload.templateName,
-      status: isDirectTranscript ? "Completed" : "Processing",
-      syncBadge: isDirectTranscript ? "Pending" : "Draft",
-      summaryMd: isDirectTranscript
-        ? `Ringkasan otomatis dari transkrip mentah (${payload.rawTranscript?.slice(0, 120) ?? ""}...).`
-        : "Audio berhasil diunggah ke Object Storage via Presigned URL. Workflow WF-1 n8n sedang memproses STT & ekstraksi notulen.",
-      decisions: isDirectTranscript
-        ? ["Hasil transkrip mentah siap ditinjau dan disinkronkan ke workspace."]
-        : [],
-      blockers: [],
-      participants: [settings.fullName, "Tim Workspace"],
-      transcript: isDirectTranscript
-        ? [
-            {
-              id: `seg-${Date.now()}`,
-              speakerLabel: "Speaker 1",
-              speakerName: settings.fullName,
-              startSec: 0,
-              endSec: 45,
-              text: payload.rawTranscript?.trim() ?? "",
-            },
-          ]
-        : [],
-    };
+  const resummarizeMeeting = useCallback(
+    async (meetingId: string, newTemplateName: string) => {
+      await runAction(() => apiResummarizeMeeting(meetingId, newTemplateName));
+    },
+    [runAction],
+  );
 
-    setMeetings((prev) => [created, ...prev]);
-    setQuotaUsedMinutes((prev) => prev + payload.durationMinutes);
-    prependActivity(
-      settings.fullName,
-      "NK",
-      "bg-orange-500",
-      `mengirim rapat "${created.title}" ke pipeline WF-1`,
-      isDirectTranscript ? "Completed" : "Processing",
-    );
-    return created;
-  };
+  const updateMeetingSummary = useCallback(
+    async (
+      meetingId: string,
+      summaryMd: string,
+      decisions: readonly string[],
+    ) => {
+      await runAction(() =>
+        apiUpdateMeetingSummary(meetingId, summaryMd, decisions),
+      );
+    },
+    [runAction],
+  );
 
-  const retryFailedMeeting = (meetingId: string) => {
-    setMeetings((prev) =>
-      prev.map((m) =>
-        m.id === meetingId
-          ? {
-              ...m,
-              status: "Processing",
-              errorMessage: undefined,
-              summaryMd:
-                "Pipeline WF-1 sedang dijalankan ulang dari file audio tersimpan di Cloudflare R2.",
-            }
-          : m,
-      ),
-    );
-    prependActivity(
-      "Minutly AI (n8n)",
-      "AI",
-      "bg-violet-600",
-      "menjalankan retry workflow WF-1 tanpa unggah ulang",
-      "Retry",
-    );
-  };
+  const bulkRenameSpeaker = useCallback(
+    async (
+      meetingId: string,
+      fromSpeakerLabel: string,
+      newSpeakerName: string,
+    ) => {
+      await runAction(() =>
+        apiRenameSpeaker(meetingId, fromSpeakerLabel, newSpeakerName),
+      );
+    },
+    [runAction],
+  );
 
-  const updateMeetingSummary = (
-    meetingId: string,
-    summaryMd: string,
-    decisions: readonly string[],
-  ) => {
-    setMeetings((prev) =>
-      prev.map((m) =>
-        m.id === meetingId ? { ...m, summaryMd, decisions } : m,
-      ),
-    );
-    prependActivity(
-      settings.fullName,
-      "NK",
-      "bg-orange-500",
-      "memperbarui ringkasan eksekutif & keputusan rapat",
-      "Editor Notulen",
-    );
-  };
+  const addMeetingComment = useCallback(
+    async (meetingId: string, text: string, timestampSec?: number) => {
+      await runAction(() => apiAddMeetingComment(meetingId, text, timestampSec));
+    },
+    [runAction],
+  );
 
-  const bulkRenameSpeaker = (
-    meetingId: string,
-    fromSpeakerLabel: string,
-    newSpeakerName: string,
-  ) => {
-    const trimmed = newSpeakerName.trim();
-    if (!trimmed) return;
-    setMeetings((prev) =>
-      prev.map((m) => {
-        if (m.id !== meetingId) return m;
-        return {
-          ...m,
-          transcript: m.transcript.map((seg) =>
-            seg.speakerLabel === fromSpeakerLabel ||
-            seg.speakerName === fromSpeakerLabel
-              ? { ...seg, speakerName: trimmed }
-              : seg,
-          ),
-        };
-      }),
-    );
-    prependActivity(
-      settings.fullName,
-      "NK",
-      "bg-orange-500",
-      `mengganti label ${fromSpeakerLabel} menjadi ${trimmed}`,
-      "Speaker Labels",
-    );
-  };
+  const updateShareConfig = useCallback(
+    async (meetingId: string, config: ShareLinkConfig) => {
+      await runAction(() => apiUpdateShareConfig(meetingId, config));
+    },
+    [runAction],
+  );
 
-  const sendMeetingToIntegrations = (meetingId: string) => {
-    setMeetings((prev) =>
-      prev.map((m) =>
-        m.id === meetingId ? { ...m, syncBadge: "Synced" } : m,
-      ),
-    );
-    setTodos((prev) =>
-      prev.map((t) =>
-        t.meetingId === meetingId
-          ? { ...t, syncStatus: "Synced", syncTarget: t.syncTarget ?? "Notion" }
-          : t,
-      ),
-    );
-    prependActivity(
-      "Minutly AI (n8n)",
-      "AI",
-      "bg-violet-600",
-      "mendistribusikan notulen & Action Items melalui WF-2",
-      "Notion & Slack",
-    );
-  };
+  const toggleCalendarAutoJoin = useCallback(
+    async (eventId: string) => {
+      await runAction(() => apiToggleCalendarAutoJoin(eventId));
+    },
+    [runAction],
+  );
 
-  const createTodo = (payload: CreateTodoPayload) => {
-    const meeting = meetings.find((m) => m.id === payload.meetingId);
-    const member =
-      teamMembers.find((tm) => tm.id === payload.assigneeId) ?? teamMembers[0];
+  const toggleCalendarSource = useCallback(
+    async (source: "google" | "outlook") => {
+      await runAction(() => apiToggleCalendarSource(source));
+    },
+    [runAction],
+  );
 
-    const newItem: ActionItem = {
-      id: `td-${Date.now().toString().slice(-4)}`,
-      meetingId: payload.meetingId,
-      meetingTitle: meeting?.title ?? "Tugas Manual Workspace",
-      timestampSec: 0,
-      title: payload.title.trim(),
-      description: payload.description.trim(),
-      categoryTag: payload.categoryTag || "Umum",
-      assigneeId: member.id,
-      assigneeName: member.name,
-      assigneeInitials: member.initials,
-      assigneeColor: member.avatarBg,
-      dueDate: payload.dueDate,
-      dueShortLabel: formatDueShort(payload.dueDate),
-      isOverdue: false,
-      priority: payload.priority,
-      status: payload.status,
-      syncStatus: "Manual",
-      isMine: member.id === teamMembers[0]?.id,
-    };
-    setTodos((prev) => [newItem, ...prev]);
-    prependActivity(
-      settings.fullName,
-      "NK",
-      "bg-orange-500",
-      `menambahkan Action Item "${newItem.title}"`,
-      newItem.status,
-    );
-  };
+  const addCalendarMeetingLink = useCallback(
+    async (payload: CreateCalendarEventPayload) => {
+      await runAction(() => apiAddCalendarEvent(payload));
+    },
+    [runAction],
+  );
 
-  const updateTodoStatus = (todoId: string, status: TodoStatus) => {
-    setTodos((prev) =>
-      prev.map((item) =>
-        item.id === todoId
-          ? {
-              ...item,
-              status,
-              isOverdue: status === "Done" ? false : item.isOverdue,
-            }
-          : item,
-      ),
-    );
-  };
+  const sendMeetingToIntegrations = useCallback(
+    async (meetingId: string) => {
+      await runAction(() => apiSyncMeeting(meetingId));
+    },
+    [runAction],
+  );
 
-  const bulkMarkTodosDone = (todoIds: readonly string[]) => {
-    const idSet = new Set(todoIds);
-    setTodos((prev) =>
-      prev.map((item) =>
-        idSet.has(item.id)
-          ? { ...item, status: "Done", isOverdue: false }
-          : item,
-      ),
-    );
-    prependActivity(
-      settings.fullName,
-      "NK",
-      "bg-orange-500",
-      `menandai ${todoIds.length} Action Items selesai sekaligus`,
-      "Bulk Action",
-    );
-  };
+  const createTodo = useCallback(
+    async (payload: CreateTodoPayload) => {
+      await runAction(() => apiCreateTodo(payload));
+    },
+    [runAction],
+  );
 
-  const bulkAssignTodos = (todoIds: readonly string[], assigneeId: string) => {
-    const member = teamMembers.find((tm) => tm.id === assigneeId);
-    if (!member) return;
-    const idSet = new Set(todoIds);
-    setTodos((prev) =>
-      prev.map((item) =>
-        idSet.has(item.id)
-          ? {
-              ...item,
-              assigneeId: member.id,
-              assigneeName: member.name,
-              assigneeInitials: member.initials,
-              assigneeColor: member.avatarBg,
-              isMine: member.id === "tm-01",
-            }
-          : item,
-      ),
-    );
-  };
+  const updateTodoStatus = useCallback(
+    async (todoId: string, status: TodoStatus) => {
+      await runAction(() => apiUpdateTodoStatus(todoId, status));
+    },
+    [runAction],
+  );
 
-  const bulkSyncTodos = (todoIds: readonly string[]) => {
-    const idSet = new Set(todoIds);
-    setTodos((prev) =>
-      prev.map((item) =>
-        idSet.has(item.id)
-          ? {
-              ...item,
-              syncStatus: "Synced",
-              syncTarget: item.syncTarget ?? "Notion",
-            }
-          : item,
-      ),
-    );
-    prependActivity(
-      "Minutly AI (n8n)",
-      "AI",
-      "bg-violet-600",
-      `mendorong ${todoIds.length} Action Items ke integrasi eksternal`,
-      "WF-2",
-    );
-  };
+  const bulkMarkTodosDone = useCallback(
+    async (todoIds: readonly string[]) => {
+      await runAction(() => apiBulkTodosDone(todoIds));
+    },
+    [runAction],
+  );
 
-  const createTemplate = (
-    template: Omit<MeetingTemplate, "id" | "category" | "usageCount">,
-  ) => {
-    const created: MeetingTemplate = {
-      ...template,
-      id: `tpl-${Date.now().toString().slice(-4)}`,
-      category: "Custom Workspace",
-      usageCount: 0,
-    };
-    setTemplates((prev) => [created, ...prev]);
-  };
+  const bulkAssignTodos = useCallback(
+    async (todoIds: readonly string[], assigneeId: string) => {
+      await runAction(() => apiBulkAssignTodos(todoIds, assigneeId));
+    },
+    [runAction],
+  );
 
-  const toggleIntegrationConnection = (
-    integrationId: string,
-    targetLabel?: string,
-  ) => {
-    setIntegrations((prev) =>
-      prev.map((item) => {
-        if (item.id !== integrationId) return item;
-        const nextConnected = !item.isConnected;
-        return {
-          ...item,
-          isConnected: nextConnected,
-          targetLabel: nextConnected
-            ? targetLabel?.trim() || "Terkoneksi via OAuth Workspace"
-            : "Belum terhubung",
-          lastSyncAt: nextConnected ? "Baru saja" : "-",
-          autoSync: nextConnected ? item.autoSync : false,
-        };
-      }),
-    );
-  };
+  const bulkSyncTodos = useCallback(
+    async (todoIds: readonly string[]) => {
+      await runAction(() => apiBulkSyncTodos(todoIds));
+    },
+    [runAction],
+  );
 
-  const toggleIntegrationAutoSync = (integrationId: string) => {
-    setIntegrations((prev) =>
-      prev.map((item) =>
-        item.id === integrationId && item.isConnected
-          ? { ...item, autoSync: !item.autoSync }
-          : item,
-      ),
-    );
-  };
+  const createTemplate = useCallback(
+    async (
+      template: Omit<MeetingTemplate, "id" | "category" | "usageCount">,
+    ) => {
+      await runAction(() => apiCreateTemplate(template));
+    },
+    [runAction],
+  );
 
-  const inviteTeamMember = (
-    name: string,
-    email: string,
-    title: string,
-    role: TeamMemberRole,
-  ) => {
-    const initials = name
-      .trim()
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((part) => part[0]?.toUpperCase() ?? "")
-      .join("");
-    const newMember: TeamMember = {
-      id: `tm-${Date.now().toString().slice(-4)}`,
-      name: name.trim(),
-      email: email.trim(),
-      title: title.trim() || "Team Member",
-      initials: initials || "TM",
-      avatarBg: "bg-indigo-500",
-      role,
-      presence: "Online",
-      openTodos: 0,
-      completedTodos: 0,
-    };
-    setTeamMembers((prev) => [...prev, newMember]);
-    prependActivity(
-      settings.fullName,
-      "NK",
-      "bg-orange-500",
-      `mengundang ${newMember.name} sebagai ${role}`,
-      "Tim",
-    );
-  };
+  const toggleIntegrationConnection = useCallback(
+    async (integrationId: string, targetLabel?: string) => {
+      await runAction(() =>
+        apiToggleIntegrationConnection(integrationId, targetLabel),
+      );
+    },
+    [runAction],
+  );
 
-  const updateMemberRole = (memberId: string, role: TeamMemberRole) => {
-    setTeamMembers((prev) =>
-      prev.map((m) => (m.id === memberId ? { ...m, role } : m)),
-    );
-  };
+  const toggleIntegrationAutoSync = useCallback(
+    async (integrationId: string) => {
+      await runAction(() => apiToggleIntegrationAutoSync(integrationId));
+    },
+    [runAction],
+  );
 
-  const removeTeamMember = (memberId: string) => {
-    setTeamMembers((prev) =>
-      prev.filter((m) => !(m.id === memberId && m.role !== "Owner")),
-    );
-  };
+  const inviteTeamMember = useCallback(
+    async (
+      name: string,
+      email: string,
+      title: string,
+      role: TeamMemberRole,
+    ) => {
+      await runAction(() =>
+        apiInviteTeamMember({ name, email, title, role }),
+      );
+    },
+    [runAction],
+  );
 
-  const changeWorkspacePlan = (planId: WorkspacePlanOption["id"]) => {
-    setActivePlanId(planId);
-  };
+  const updateMemberRole = useCallback(
+    async (memberId: string, role: TeamMemberRole) => {
+      await runAction(() => apiUpdateMemberRole(memberId, role));
+    },
+    [runAction],
+  );
 
-  const resummarizeMeeting = (meetingId: string, newTemplateName: string) => {
-    const matchedTemplate = templates.find((t) => t.name === newTemplateName);
-    setMeetings((prev) =>
-      prev.map((m) => {
-        if (m.id !== meetingId) return m;
-        const focusNote = matchedTemplate
-          ? `Disusun ulang menggunakan template ${newTemplateName}: menyoroti ${matchedTemplate.sections.join(", ")}.`
-          : `Disusun ulang menggunakan template ${newTemplateName}.`;
-        return {
-          ...m,
-          templateName: newTemplateName,
-          summaryMd: `${focusNote} ${m.summaryMd}`,
-        };
-      }),
-    );
-    prependActivity(
-      "Minutly AI (n8n)",
-      "AI",
-      "bg-violet-600",
-      `merangkum ulang notulen memakai template ${newTemplateName}`,
-      "Re-Summarize",
-    );
-  };
+  const removeTeamMember = useCallback(
+    async (memberId: string) => {
+      await runAction(() => apiRemoveMember(memberId));
+    },
+    [runAction],
+  );
 
-  const addMeetingComment = (
-    meetingId: string,
-    text: string,
-    timestampSec?: number,
-  ) => {
-    const clean = text.trim();
-    if (!clean) return;
-    const initials = settings.fullName
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((p) => p[0]?.toUpperCase() ?? "")
-      .join("");
-    const entry: MeetingComment = {
-      id: `cmt-${Date.now()}`,
-      meetingId,
-      authorName: settings.fullName,
-      authorInitials: initials || "NK",
-      authorBg: "bg-orange-500",
-      timestampSec,
-      text: clean,
-      createdAtLabel: "Baru saja",
-    };
-    setComments((prev) => [entry, ...prev]);
-  };
+  const changeWorkspacePlan = useCallback(
+    async (planId: WorkspacePlanOption["id"], couponCode?: string) => {
+      return runAction(() => apiChangePlan({ planId, couponCode }));
+    },
+    [runAction],
+  );
 
-  const updateShareConfig = (meetingId: string, config: ShareLinkConfig) => {
-    setShareConfigs((prev) => ({ ...prev, [meetingId]: config }));
-  };
+  const requestQuotaMinutes = useCallback(
+    async (minutes: number, reason: string) => {
+      return runAction(() => apiRequestQuota(minutes, reason));
+    },
+    [runAction],
+  );
 
-  const toggleCalendarAutoJoin = (eventId: string) => {
-    setCalendarEvents((prev) =>
-      prev.map((ev) =>
-        ev.id === eventId ? { ...ev, autoJoin: !ev.autoJoin } : ev,
-      ),
-    );
-  };
+  const updateWorkspaceSettings = useCallback(
+    async (next: Partial<WorkspaceSettings>) => {
+      return runAction(() =>
+        apiUpdateProfileSettings({
+          ...(bootstrap?.Settings ?? FALLBACK_SETTINGS),
+          ...next,
+        }),
+      );
+    },
+    [bootstrap?.Settings, runAction],
+  );
 
-  const toggleCalendarSource = (source: "google" | "outlook") => {
-    setConnectedCalendars((prev) => ({ ...prev, [source]: !prev[source] }));
-  };
+  const updateAccountPassword = useCallback(
+    async (currentPassword: string, newPassword: string) => {
+      const res = await apiUpdatePassword(currentPassword, newPassword);
+      if (!res.success) {
+        return { ok: false, error: res.error ?? "Gagal mengganti password" };
+      }
+      return { ok: true };
+    },
+    [],
+  );
 
-  const addCalendarMeetingLink = (payload: CreateCalendarEventPayload) => {
-    const item: CalendarEventItem = {
-      id: `cal-${Date.now().toString().slice(-4)}`,
-      title: payload.title.trim(),
-      dateLabel: payload.dateLabel,
-      timeRange: payload.timeRange,
-      platform: payload.platform,
-      calendarSource: "Google Calendar",
-      meetingUrl: payload.meetingUrl.trim(),
-      templateName: payload.templateName,
-      autoJoin: true,
-      participantsCount: 4,
-    };
-    setCalendarEvents((prev) => [item, ...prev]);
-  };
+  const submitSupportTicket = useCallback(
+    async (category: string, priority: string, message: string) => {
+      return runAction(() =>
+        apiCreateSupportTicket({ category, priority, message }),
+      );
+    },
+    [runAction],
+  );
 
-  const updateWorkspaceSettings = (next: Partial<WorkspaceSettings>) => {
-    setSettings((prev) => ({ ...prev, ...next }));
-  };
+  const value = useMemo<UserWorkspaceContextValue>(
+    () => ({
+      isLoading,
+      isSuspended,
+      errorBanner,
+      currentUser: bootstrap?.CurrentUser ?? null,
+      meetings: bootstrap?.Meetings ?? [],
+      todos: bootstrap?.Todos ?? [],
+      templates: bootstrap?.Templates ?? [],
+      integrations: bootstrap?.Integrations ?? [],
+      teamMembers: bootstrap?.TeamMembers ?? [],
+      activities: bootstrap?.Activities ?? [],
+      comments: bootstrap?.Comments ?? [],
+      shareConfigs: bootstrap?.ShareConfigs ?? {},
+      calendarEvents: bootstrap?.CalendarEvents ?? [],
+      syncLogs: bootstrap?.SyncLogs ?? [],
+      connectedCalendars: bootstrap?.ConnectedCalendars ?? {
+        google: true,
+        outlook: false,
+      },
+      settings: bootstrap?.Settings ?? FALLBACK_SETTINGS,
+      activePlan: bootstrap?.ActivePlan ?? FALLBACK_PLAN,
+      plans: bootstrap?.Plans ?? [FALLBACK_PLAN],
+      quotaUsedMinutes: bootstrap?.QuotaUsedMinutes ?? 0,
+      quotaLimitMinutes: bootstrap?.QuotaLimitMinutes ?? 120,
+      dailyQuotaSeries: bootstrap?.DailyQuotaSeries ?? [],
+      overviewSeries: bootstrap?.OverviewSeries ?? DEFAULT_OVERVIEW_SERIES,
+      invoices: bootstrap?.Invoices ?? [],
+      announcements: bootstrap?.Announcements ?? [],
+      featureFlags: bootstrap?.FeatureFlags ?? {},
+      systemPolicy: bootstrap?.SystemPolicy ?? {
+        maintenanceMode: false,
+        maxFileMb: 200,
+        allowedFormats: ".mp3, .wav, .m4a, .mp4, .webm",
+      },
+      quotaRequests: bootstrap?.QuotaRequests ?? [],
+      supportTickets: bootstrap?.SupportTickets ?? [],
+      globalSearch,
+      isNewMeetingModalOpen,
+      clearErrorBanner: () => setErrorBanner(null),
+      refreshBootstrap,
+      setGlobalSearch,
+      openNewMeetingModal: () => setIsNewMeetingModalOpen(true),
+      closeNewMeetingModal: () => setIsNewMeetingModalOpen(false),
+      createMeeting,
+      retryFailedMeeting,
+      resummarizeMeeting,
+      updateMeetingSummary,
+      bulkRenameSpeaker,
+      addMeetingComment,
+      updateShareConfig,
+      toggleCalendarAutoJoin,
+      toggleCalendarSource,
+      addCalendarMeetingLink,
+      sendMeetingToIntegrations,
+      createTodo,
+      updateTodoStatus,
+      bulkMarkTodosDone,
+      bulkAssignTodos,
+      bulkSyncTodos,
+      createTemplate,
+      toggleIntegrationConnection,
+      toggleIntegrationAutoSync,
+      inviteTeamMember,
+      updateMemberRole,
+      removeTeamMember,
+      changeWorkspacePlan,
+      requestQuotaMinutes,
+      updateWorkspaceSettings,
+      updateAccountPassword,
+      submitSupportTicket,
+    }),
+    [
+      isLoading,
+      isSuspended,
+      errorBanner,
+      bootstrap,
+      globalSearch,
+      isNewMeetingModalOpen,
+      refreshBootstrap,
+      createMeeting,
+      retryFailedMeeting,
+      resummarizeMeeting,
+      updateMeetingSummary,
+      bulkRenameSpeaker,
+      addMeetingComment,
+      updateShareConfig,
+      toggleCalendarAutoJoin,
+      toggleCalendarSource,
+      addCalendarMeetingLink,
+      sendMeetingToIntegrations,
+      createTodo,
+      updateTodoStatus,
+      bulkMarkTodosDone,
+      bulkAssignTodos,
+      bulkSyncTodos,
+      createTemplate,
+      toggleIntegrationConnection,
+      toggleIntegrationAutoSync,
+      inviteTeamMember,
+      updateMemberRole,
+      removeTeamMember,
+      changeWorkspacePlan,
+      requestQuotaMinutes,
+      updateWorkspaceSettings,
+      updateAccountPassword,
+      submitSupportTicket,
+    ],
+  );
 
   return (
-    <UserWorkspaceContext.Provider
-      value={{
-        meetings,
-        todos,
-        templates,
-        integrations,
-        teamMembers,
-        activities,
-        comments,
-        shareConfigs,
-        calendarEvents,
-        syncLogs,
-        connectedCalendars,
-        settings,
-        activePlan,
-        quotaUsedMinutes,
-        quotaLimitMinutes: activePlan.monthlyMinutes,
-        globalSearch,
-        isNewMeetingModalOpen,
-        setGlobalSearch,
-        openNewMeetingModal: () => setIsNewMeetingModalOpen(true),
-        closeNewMeetingModal: () => setIsNewMeetingModalOpen(false),
-        createMeeting,
-        retryFailedMeeting,
-        resummarizeMeeting,
-        updateMeetingSummary,
-        bulkRenameSpeaker,
-        addMeetingComment,
-        updateShareConfig,
-        toggleCalendarAutoJoin,
-        toggleCalendarSource,
-        addCalendarMeetingLink,
-        sendMeetingToIntegrations: (meetingId: string) => {
-          sendMeetingToIntegrations(meetingId);
-          const mtg = meetings.find((m) => m.id === meetingId);
-          const activeNames = integrations
-            .filter((i) => i.isConnected)
-            .slice(0, 2)
-            .map((i) => i.provider)
-            .join(" & ");
-          const newLog: UserSyncLogEntry = {
-            id: `slog-${Date.now()}`,
-            meetingTitle: mtg?.title ?? meetingId,
-            workflow: "WF-2 Distribusi",
-            provider: activeNames || "Notion & Slack",
-            status: "Sukses",
-            detail: "Notulen & daftar Action Items terkirim lewat webhook WF-2.",
-            timestampLabel: "Baru saja",
-          };
-          setSyncLogs((prev) => [newLog, ...prev]);
-        },
-        createTodo,
-        updateTodoStatus,
-        bulkMarkTodosDone,
-        bulkAssignTodos,
-        bulkSyncTodos,
-        createTemplate,
-        toggleIntegrationConnection,
-        toggleIntegrationAutoSync,
-        inviteTeamMember,
-        updateMemberRole,
-        removeTeamMember,
-        changeWorkspacePlan,
-        updateWorkspaceSettings,
-      }}
-    >
+    <UserWorkspaceContext.Provider value={value}>
       {children}
     </UserWorkspaceContext.Provider>
   );

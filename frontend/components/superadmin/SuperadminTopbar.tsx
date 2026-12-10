@@ -16,10 +16,18 @@ import {
 
 interface SuperadminTopbarProps {
   readonly onOpenMobileSidebar: () => void;
+  readonly adminInitials?: string;
+  readonly adminName?: string;
+  readonly maintenanceMode?: boolean;
+  readonly failedJobsCount?: number;
 }
 
 export function SuperadminTopbar({
   onOpenMobileSidebar,
+  adminInitials = "SA",
+  adminName = "Superadmin Minutly",
+  maintenanceMode = false,
+  failedJobsCount = 0,
 }: SuperadminTopbarProps) {
   return (
     <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-gray-200 bg-white px-4 sm:px-6">
@@ -72,9 +80,15 @@ export function SuperadminTopbar({
       </div>
 
       <div className="flex items-center gap-1.5 sm:gap-2">
-        <span className="hidden xl:inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 border border-emerald-200 mr-1">
+        <span
+          className={`hidden xl:inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold border mr-1 ${
+            maintenanceMode
+              ? "bg-amber-50 text-amber-700 border-amber-200"
+              : "bg-emerald-50 text-emerald-700 border-emerald-200"
+          }`}
+        >
           <Activity size={12} />
-          n8n Aktif &amp; Sehat
+          {maintenanceMode ? "Mode Pemeliharaan Aktif" : "Golang MVC · DB Aktif"}
         </span>
 
         <button
@@ -109,12 +123,14 @@ export function SuperadminTopbar({
           className="relative flex h-8 w-8 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100"
         >
           <Bell size={15} />
-          <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#F26522]" />
+          {failedJobsCount > 0 ? (
+            <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#F26522]" />
+          ) : null}
         </Link>
 
-        <div className="ml-1 flex items-center gap-2">
+        <div className="ml-1 flex items-center gap-2" title={adminName}>
           <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#1B4965] text-[11px] font-bold text-white ring-2 ring-orange-100">
-            SA
+            {adminInitials}
           </span>
         </div>
       </div>

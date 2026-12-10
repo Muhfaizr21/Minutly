@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -11,7 +11,11 @@ import {
   YAxis,
 } from "recharts";
 import { HardDrive, Trash2 } from "lucide-react";
-import { INITIAL_STORAGE_WORKSPACES } from "@/lib/superadmin-data";
+import {
+  fetchSuperadminStorage,
+  purgeOrphanStorage,
+  updateRetentionPolicy,
+} from "@/lib/superadmin-api";
 import type { StorageWorkspaceItem } from "@/types/superadmin";
 import { PageHeaderBar } from "@/components/superadmin/PageHeaderBar";
 
@@ -19,27 +23,68 @@ const CARD =
   "rounded-xl border border-gray-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]";
 
 export function StoragePageClient() {
-  const [items, setItems] = useState<readonly StorageWorkspaceItem[]>(
-    INITIAL_STORAGE_WORKSPACES,
-  );
+  const [items, setItems] = useState<readonly StorageWorkspaceItem[]>([]);
   const [freeDays, setFreeDays] = useState("7");
   const [proDays, setProDays] = useState("90");
   const [teamDays, setTeamDays] = useState("365");
   const [statusNote, setStatusNote] = useState<string | null>(null);
 
+  const reloadStorage = useCallback(async () => {
+    const res = await fetchSuperadminStorage();
+    if (res.success && res.data) {
+      setItems(res.data.workspaces);
+      setFreeDays(String(res.data.freeDays));
+      setProDays(String(res.data.proDays));
+      setTeamDays(String(res.data.teamDays));
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchSuperadminStorage()
+      .then((res) => {
+        if (!active || !res.success || !res.data) return;
+        setItems(res.data.workspaces);
+        setFreeDays(String(res.data.freeDays));
+        setProDays(String(res.data.proDays));
+        setTeamDays(String(res.data.teamDays));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const totalGb = items.reduce((acc, i) => acc + i.usedGb, 0);
   const totalOrphans = items.reduce((acc, i) => acc + i.orphanFiles, 0);
 
-  const handlePurgeOrphans = () => {
-    setItems((prev) => prev.map((it) => ({ ...it, orphanFiles: 0 })));
-    setStatusNote(
-      `${totalOrphans} file yatim (upload gagal/batal) berhasil dibersihkan dari R2/S3.`,
-    );
+  const handlePurgeOrphans = async (workspaceId = "") => {
+    const res = await purgeOrphanStorage(workspaceId);
+    if (res.success) {
+      setStatusNote(
+        `${res.data?.purgedCount ?? 0} file yatim berhasil dibersihkan dari database storage_objects.`,
+      );
+      await reloadStorage();
+    }
+  };
+
+  const handleSaveRetention = async () => {
+    const res = await updateRetentionPolicy({
+      freeDays: Number.parseInt(freeDays, 10) || 7,
+      proDays: Number.parseInt(proDays, 10) || 90,
+      teamDays: Number.parseInt(teamDays, 10) || 365,
+    });
+    if (res.success) {
+      setStatusNote(
+        "Kebijakan retensi audio diperbarui & langsung tersinkron ke Billing User.",
+      );
+      await reloadStorage();
+    }
   };
 
   const chartData = items.map((it) => ({
     name: it.workspace.split(" ")[0],
-    terpakai: it.usedGb,
+    terpakai: Number(it.usedGb.toFixed(3)),
     batas: it.limitGb,
   }));
 
@@ -49,7 +94,7 @@ export function StoragePageClient() {
         title="Penyimpanan & Retensi Media"
         breadcrumb="Penyimpanan & Retensi"
         primaryCtaLabel="Bersihkan File Yatim"
-        onPrimaryCtaClick={handlePurgeOrphans}
+        onPrimaryCtaClick={() => handlePurgeOrphans("")}
       />
 
       <div className="flex flex-col gap-5 px-4 sm:px-6 pb-8 pt-2">
@@ -62,13 +107,13 @@ export function StoragePageClient() {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
           <div className={CARD}>
             <p className="text-xs font-semibold text-gray-500">
-              Total Kapasitas R2 / S3
+              Total Pemakaian Storage R2 / S3
             </p>
             <p className="mt-1 text-2xl font-extrabold text-gray-900">
-              {totalGb.toFixed(1)} GB
+              {totalGb.toFixed(2)} GB
             </p>
             <p className="mt-1 text-[11px] text-gray-400">
-              Estimasi biaya bulan ini: $1.32
+              Akumulasi objek media di storage_objects
             </p>
           </div>
 
@@ -80,7 +125,7 @@ export function StoragePageClient() {
               {totalOrphans} File
             </p>
             <p className="mt-1 text-[11px] text-gray-400">
-              Upload gagal atau tidak diproses &gt; 24 jam
+              Upload gagal atau tidak tertaut ke rapat aktif
             </p>
           </div>
 
@@ -145,7 +190,9 @@ export function StoragePageClient() {
             </div>
           </div>
 
-          <div className={`${CARD} xl:col-span-5 flex flex-col justify-between`}>
+          <div
+            className={`${CARD} xl:col-span-5 flex flex-col justify-between`}
+          >
             <div>
               <h2 className="text-sm font-bold text-gray-900 mb-3">
                 Aturan Auto-Delete Audio Mentah
@@ -189,9 +236,7 @@ export function StoragePageClient() {
 
             <button
               type="button"
-              onClick={() =>
-                setStatusNote("Kebijakan retensi audio berhasil diperbarui.")
-              }
+              onClick={handleSaveRetention}
               className="mt-4 w-full rounded-lg bg-[#1B4965] py-2 text-xs font-bold text-white hover:bg-[#143950] cursor-pointer"
             >
               Simpan Kebijakan Retensi
@@ -227,7 +272,7 @@ export function StoragePageClient() {
                       {it.filesCount} file
                     </td>
                     <td className="py-3.5 font-semibold text-gray-900">
-                      {it.usedGb} / {it.limitGb} GB
+                      {it.usedGb.toFixed(3)} / {it.limitGb} GB
                     </td>
                     <td className="py-3.5 text-[#F26522] font-bold">
                       {it.orphanFiles}
@@ -235,15 +280,7 @@ export function StoragePageClient() {
                     <td className="py-3.5 text-right">
                       <button
                         type="button"
-                        onClick={() =>
-                          setItems((prev) =>
-                            prev.map((row) =>
-                              row.id === it.id
-                                ? { ...row, orphanFiles: 0 }
-                                : row,
-                            ),
-                          )
-                        }
+                        onClick={() => handlePurgeOrphans(it.id)}
                         className="inline-flex items-center gap-1 rounded-md border border-gray-200 px-2.5 py-1 text-[11px] font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer"
                       >
                         <Trash2 size={11} /> Bersihkan

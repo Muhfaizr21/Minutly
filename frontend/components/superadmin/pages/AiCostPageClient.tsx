@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -10,15 +10,31 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { AI_COST_ROWS } from "@/lib/superadmin-data";
+import { fetchSuperadminAiCost } from "@/lib/superadmin-api";
 import { exportRowsToCsv } from "@/lib/csv-export";
+import type { AiCostRow } from "@/types/superadmin";
 import { PageHeaderBar } from "@/components/superadmin/PageHeaderBar";
 
 const CARD =
   "rounded-xl border border-gray-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]";
 
 export function AiCostPageClient() {
-  const chartData = AI_COST_ROWS.map((row) => ({
+  const [rows, setRows] = useState<readonly AiCostRow[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetchSuperadminAiCost()
+      .then((res) => {
+        if (!active || !res.success || !res.data) return;
+        setRows(res.data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const chartData = rows.map((row) => ({
     name: row.workspace.split(" ")[0],
     apiCost: row.apiCostUsd,
     revenue: row.revenueUsd,
@@ -36,7 +52,7 @@ export function AiCostPageClient() {
         "Revenue (USD)",
         "Margin (USD)",
       ],
-      AI_COST_ROWS.map((r) => [
+      rows.map((r) => [
         r.workspace,
         r.plan,
         r.sttMinutes,
@@ -107,55 +123,61 @@ export function AiCostPageClient() {
 
         <div className={CARD}>
           <h2 className="text-sm font-bold text-gray-900 mb-4">
-            Rincian Margin Keuntungan per Workspace
+            Rincian Margin Keuntungan per Workspace (PostgreSQL)
           </h2>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-gray-200 text-[11px] font-bold uppercase text-gray-500">
-                  <th className="pb-3">Workspace</th>
-                  <th className="pb-3">Paket</th>
-                  <th className="pb-3">Menit STT</th>
-                  <th className="pb-3">Token LLM</th>
-                  <th className="pb-3">Biaya API</th>
-                  <th className="pb-3">Pendapatan</th>
-                  <th className="pb-3 text-right">Margin</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100">
-                {AI_COST_ROWS.map((row) => {
-                  const margin = row.revenueUsd - row.apiCostUsd;
-                  return (
-                    <tr key={row.id} className="hover:bg-gray-50/70">
-                      <td className="py-3.5 font-bold text-gray-900">
-                        {row.workspace}
-                      </td>
-                      <td className="py-3.5 text-gray-600">{row.plan}</td>
-                      <td className="py-3.5 text-gray-700">
-                        {row.sttMinutes} mnt
-                      </td>
-                      <td className="py-3.5 text-gray-700">
-                        {row.llmTokensK}K tok
-                      </td>
-                      <td className="py-3.5 font-semibold text-rose-600">
-                        ${row.apiCostUsd.toFixed(2)}
-                      </td>
-                      <td className="py-3.5 font-semibold text-gray-900">
-                        ${row.revenueUsd.toFixed(2)}
-                      </td>
-                      <td
-                        className={`py-3.5 text-right font-bold ${
-                          margin >= 0 ? "text-emerald-700" : "text-rose-600"
-                        }`}
-                      >
-                        {margin >= 0 ? "+" : ""}${margin.toFixed(2)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          {rows.length === 0 ? (
+            <p className="py-8 text-center text-xs text-gray-400">
+              Belum ada pemakaian AI tercatat.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-gray-200 text-[11px] font-bold uppercase text-gray-500">
+                    <th className="pb-3">Workspace</th>
+                    <th className="pb-3">Paket</th>
+                    <th className="pb-3">Menit STT</th>
+                    <th className="pb-3">Token LLM</th>
+                    <th className="pb-3">Biaya API</th>
+                    <th className="pb-3">Pendapatan</th>
+                    <th className="pb-3 text-right">Margin</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {rows.map((row) => {
+                    const margin = row.revenueUsd - row.apiCostUsd;
+                    return (
+                      <tr key={row.id} className="hover:bg-gray-50/70">
+                        <td className="py-3.5 font-bold text-gray-900">
+                          {row.workspace}
+                        </td>
+                        <td className="py-3.5 text-gray-600">{row.plan}</td>
+                        <td className="py-3.5 text-gray-700">
+                          {row.sttMinutes} mnt
+                        </td>
+                        <td className="py-3.5 text-gray-700">
+                          {row.llmTokensK}K tok
+                        </td>
+                        <td className="py-3.5 font-semibold text-rose-600">
+                          ${row.apiCostUsd.toFixed(2)}
+                        </td>
+                        <td className="py-3.5 font-semibold text-gray-900">
+                          ${row.revenueUsd.toFixed(2)}
+                        </td>
+                        <td
+                          className={`py-3.5 text-right font-bold ${
+                            margin >= 0 ? "text-emerald-700" : "text-rose-600"
+                          }`}
+                        >
+                          {margin >= 0 ? "+" : ""}${margin.toFixed(2)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -10,14 +10,19 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { Tag } from "lucide-react";
+import { RefreshCw, Tag } from "lucide-react";
 import {
-  INITIAL_COUPONS,
-  INITIAL_PLANS,
-  MRR_MONTHLY_SERIES,
-  TRANSACTION_LOGS,
-} from "@/lib/superadmin-data";
-import type { CouponItem, PlanConfigItem } from "@/types/superadmin";
+  createSuperadminCoupon,
+  fetchSuperadminPlansOverview,
+  increasePlanMinutes,
+  toggleSuperadminCoupon,
+  type MrrSeriesPoint,
+} from "@/lib/api-client";
+import type {
+  CouponItem,
+  PlanConfigItem,
+  TransactionLogItem,
+} from "@/types/superadmin";
 import { PageHeaderBar } from "@/components/superadmin/PageHeaderBar";
 import { AdminModal } from "@/components/superadmin/AdminModal";
 
@@ -25,47 +30,123 @@ const CARD =
   "rounded-xl border border-gray-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]";
 
 export function PlansPageClient() {
-  const [plans, setPlans] = useState<readonly PlanConfigItem[]>(INITIAL_PLANS);
-  const [coupons, setCoupons] =
-    useState<readonly CouponItem[]>(INITIAL_COUPONS);
+  const [plans, setPlans] = useState<readonly PlanConfigItem[]>([]);
+  const [coupons, setCoupons] = useState<readonly CouponItem[]>([]);
+  const [mrrSeries, setMrrSeries] = useState<readonly MrrSeriesPoint[]>([]);
+  const [transactions, setTransactions] = useState<readonly TransactionLogItem[]>(
+    [],
+  );
+  const [loading, setLoading] = useState(true);
+  const [apiError, setApiError] = useState<string | null>(null);
+
   const [couponModalOpen, setCouponModalOpen] = useState(false);
   const [newCode, setNewCode] = useState("");
   const [newDiscount, setNewDiscount] = useState("25");
+  const [couponError, setCouponError] = useState("");
 
-  const handleIncreaseMinutes = (id: string) => {
-    setPlans((prev) =>
-      prev.map((p) =>
-        p.id === id ? { ...p, monthlyMinutes: p.monthlyMinutes + 60 } : p,
-      ),
-    );
+  const loadPlansData = useCallback(async () => {
+    setApiError(null);
+    try {
+      const res = await fetchSuperadminPlansOverview();
+      if (!res.success || !res.data) {
+        setApiError(res.error ?? "Gagal memuat data paket dari server.");
+        return;
+      }
+      setPlans(res.data.plans);
+      setCoupons(res.data.coupons);
+      setMrrSeries(res.data.mrrSeries);
+      setTransactions(res.data.transactions);
+    } catch {
+      setApiError(
+        "Tidak dapat terhubung ke backend Golang (http://localhost:8080).",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchSuperadminPlansOverview()
+      .then((res) => {
+        if (!active) return;
+        if (!res.success || !res.data) {
+          setApiError(res.error ?? "Gagal memuat data paket dari server.");
+          return;
+        }
+        setPlans(res.data.plans);
+        setCoupons(res.data.coupons);
+        setMrrSeries(res.data.mrrSeries);
+        setTransactions(res.data.transactions);
+        setApiError(null);
+      })
+      .catch(() => {
+        if (active) {
+          setApiError(
+            "Tidak dapat terhubung ke backend Golang (http://localhost:8080).",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleIncreaseMinutes = async (id: string) => {
+    try {
+      const res = await increasePlanMinutes(id, 60);
+      if (!res.success) {
+        setApiError(res.error ?? "Gagal memperbarui batas menit paket.");
+        return;
+      }
+      await loadPlansData();
+    } catch {
+      setApiError("Gagal menghubungi server backend Golang.");
+    }
   };
 
-  const handleToggleCoupon = (id: string) => {
-    setCoupons((prev) =>
-      prev.map((c) =>
-        c.id === id
-          ? { ...c, status: c.status === "Aktif" ? "Kedaluwarsa" : "Aktif" }
-          : c,
-      ),
-    );
+  const handleToggleCoupon = async (id: string) => {
+    try {
+      const res = await toggleSuperadminCoupon(id);
+      if (!res.success) {
+        setApiError(res.error ?? "Gagal memperbarui status kupon.");
+        return;
+      }
+      await loadPlansData();
+    } catch {
+      setApiError("Gagal menghubungi server backend Golang.");
+    }
   };
 
-  const handleCreateCoupon = (e: React.FormEvent) => {
+  const handleCreateCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCode.trim()) return;
-    setCoupons((prev) => [
-      {
-        id: `cp-${prev.length + 1}`,
-        code: newCode.trim().toUpperCase(),
-        discountPercent: Math.min(100, Math.max(5, Number(newDiscount) || 20)),
-        maxUses: 200,
-        usedCount: 0,
-        status: "Aktif",
-      },
-      ...prev,
-    ]);
-    setNewCode("");
-    setCouponModalOpen(false);
+    const cleanCode = newCode.trim().toUpperCase();
+    if (cleanCode.length < 3) {
+      setCouponError("Kode kupon minimal 3 karakter.");
+      return;
+    }
+
+    const discount = Math.min(
+      100,
+      Math.max(1, Number.parseInt(newDiscount, 10) || 25),
+    );
+    setCouponError("");
+
+    try {
+      const res = await createSuperadminCoupon(cleanCode, discount, 200);
+      if (!res.success) {
+        setCouponError(res.error ?? "Gagal membuat kupon baru.");
+        return;
+      }
+      setNewCode("");
+      setCouponModalOpen(false);
+      await loadPlansData();
+    } catch {
+      setCouponError("Gagal menghubungi server backend Golang.");
+    }
   };
 
   return (
@@ -74,8 +155,30 @@ export function PlansPageClient() {
         title="Paket & Langganan"
         breadcrumb="Paket & Langganan"
         primaryCtaLabel="Tambah Kupon"
-        onPrimaryCtaClick={() => setCouponModalOpen(true)}
+        onPrimaryCtaClick={() => {
+          setCouponError("");
+          setCouponModalOpen(true);
+        }}
       />
+
+      {apiError ? (
+        <div className="mx-4 sm:mx-6 mt-2 flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-800">
+          <span>{apiError}</span>
+          <button
+            type="button"
+            onClick={() => void loadPlansData()}
+            className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-rose-700 border border-rose-200 cursor-pointer"
+          >
+            <RefreshCw size={12} /> Muat Ulang
+          </button>
+        </div>
+      ) : null}
+
+      {loading && plans.length === 0 ? (
+        <div className="mx-4 sm:mx-6 mt-4 rounded-xl border border-gray-200 bg-white p-8 text-center text-xs text-gray-500">
+          Memuat data paket dan transaksi dari PostgreSQL...
+        </div>
+      ) : null}
 
       <div className="flex flex-col gap-5 px-4 sm:px-6 pb-8 pt-2">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
@@ -109,7 +212,7 @@ export function PlansPageClient() {
               </ul>
               <button
                 type="button"
-                onClick={() => handleIncreaseMinutes(plan.id)}
+                onClick={() => void handleIncreaseMinutes(plan.id)}
                 className="w-full rounded-lg border border-gray-200 py-1.5 text-xs font-bold text-gray-700 hover:bg-gray-50 cursor-pointer"
               >
                 +60 Menit Batas Paket
@@ -125,7 +228,7 @@ export function PlansPageClient() {
             </h2>
             <div className="h-[220px] w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={[...MRR_MONTHLY_SERIES]}>
+                <AreaChart data={[...mrrSeries]}>
                   <CartesianGrid
                     strokeDasharray="3 3"
                     vertical={false}
@@ -197,7 +300,7 @@ export function PlansPageClient() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => handleToggleCoupon(cp.id)}
+                    onClick={() => void handleToggleCoupon(cp.id)}
                     className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold cursor-pointer ${
                       cp.status === "Aktif"
                         ? "bg-emerald-50 text-emerald-700"
@@ -208,6 +311,11 @@ export function PlansPageClient() {
                   </button>
                 </div>
               ))}
+              {!loading && coupons.length === 0 ? (
+                <p className="py-6 text-center text-xs text-gray-400">
+                  Belum ada kupon promo tersimpan di PostgreSQL.
+                </p>
+              ) : null}
             </div>
           </div>
         </div>
@@ -229,7 +337,7 @@ export function PlansPageClient() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {TRANSACTION_LOGS.map((tx) => (
+                {transactions.map((tx) => (
                   <tr key={tx.id}>
                     <td className="py-3 font-bold text-gray-900">{tx.id}</td>
                     <td className="py-3 text-gray-700">{tx.workspace}</td>
@@ -253,6 +361,16 @@ export function PlansPageClient() {
                     </td>
                   </tr>
                 ))}
+                {!loading && transactions.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={6}
+                      className="py-6 text-center text-xs text-gray-400"
+                    >
+                      Belum ada transaksi pembayaran tercatat di database.
+                    </td>
+                  </tr>
+                ) : null}
               </tbody>
             </table>
           </div>
@@ -299,6 +417,9 @@ export function PlansPageClient() {
               className="h-9 w-full rounded-lg border border-gray-200 px-3 text-xs focus:border-[#F26522] focus:outline-none"
             />
           </div>
+          {couponError ? (
+            <p className="text-xs font-semibold text-rose-600">{couponError}</p>
+          ) : null}
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"

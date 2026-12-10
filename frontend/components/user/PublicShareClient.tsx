@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
+  AlertCircle,
   Calendar,
   CheckCircle2,
   Clock,
@@ -18,40 +19,84 @@ import {
   exportMeetingToMarkdown,
 } from "@/lib/meeting-export";
 import { formatDurationMmSs } from "@/lib/meeting-upload";
-import {
-  INITIAL_ACTION_ITEMS,
-  INITIAL_MEETINGS,
-  INITIAL_SHARE_CONFIGS,
-} from "@/lib/user-data";
+import { fetchPublicShare, type PublicShareResponse } from "@/lib/user-api";
 
 interface PublicShareClientProps {
   readonly meetingId: string;
 }
 
 export function PublicShareClient({ meetingId }: PublicShareClientProps) {
-  const meeting =
-    INITIAL_MEETINGS.find((m) => m.id === meetingId) ?? INITIAL_MEETINGS[0];
-  const todos = INITIAL_ACTION_ITEMS.filter((t) => t.meetingId === meeting.id);
-  const config = INITIAL_SHARE_CONFIGS[meeting.id] ?? {
-    enabled: true,
-    expiryLabel: "30 Hari",
-    showTranscript: true,
-    pinCode: "",
-  };
-
+  const [shareData, setShareData] = useState<PublicShareResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [pinInput, setPinInput] = useState("");
-  const [unlocked, setUnlocked] = useState(config.pinCode === "");
   const [pinError, setPinError] = useState(false);
 
-  const handlePinSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+  useEffect(() => {
+    let active = true;
+    fetchPublicShare(meetingId)
+      .then((res) => {
+        if (!active) return;
+        if (!res.success || !res.data) {
+          setErrorMsg(
+            res.error ?? "Tautan publik notulen tidak ditemukan atau tidak aktif.",
+          );
+          return;
+        }
+        setShareData(res.data);
+      })
+      .catch(() => {
+        if (active) setErrorMsg("Gagal menghubungi server Minutly.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [meetingId]);
+
+  const handlePinSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (pinInput.trim() === config.pinCode) {
-      setUnlocked(true);
-      setPinError(false);
-    } else {
+    setPinError(false);
+    const res = await fetchPublicShare(meetingId, pinInput.trim());
+    if (!res.success || !res.data || !res.data.pinValid) {
       setPinError(true);
+      return;
     }
+    setShareData(res.data);
   };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#F9FAFB] flex items-center justify-center p-6 text-xs font-semibold text-gray-500">
+        Memuat notulen publik...
+      </div>
+    );
+  }
+
+  if (errorMsg || !shareData) {
+    return (
+      <div className="min-h-screen bg-[#F9FAFB] flex items-center justify-center p-6">
+        <div className="max-w-md rounded-2xl border border-gray-200 bg-white p-6 text-center shadow-sm">
+          <AlertCircle size={28} className="mx-auto text-rose-500" />
+          <h1 className="mt-3 text-base font-bold text-gray-900">
+            Notulen Tidak Tersedia
+          </h1>
+          <p className="mt-1 text-xs text-gray-500">{errorMsg}</p>
+          <Link
+            href="/"
+            className="mt-4 inline-block rounded-xl bg-[#F26522] px-4 py-2 text-xs font-semibold text-white"
+          >
+            Kembali ke Beranda
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const meeting = shareData.meeting;
+  const todos = shareData.todos ?? [];
 
   return (
     <div className="min-h-screen bg-[#F9FAFB] text-gray-900">
@@ -60,11 +105,11 @@ export function PublicShareClient({ meetingId }: PublicShareClientProps) {
           <div className="flex items-center gap-3">
             <MinutlyLogo tone="primary" size="sm" />
             <span className="rounded-full bg-orange-50 px-2.5 py-0.5 text-[10px] font-bold text-[#F26522] border border-orange-200/70">
-              Read-Only Share · Berlaku {config.expiryLabel}
+              Read-Only Share · Berlaku {shareData.expiryLabel}
             </span>
           </div>
           <Link
-            href={`/dashboard/meetings/${meeting.id}`}
+            href={`/dashboard/meetings/${meetingId}`}
             className="text-xs font-semibold text-gray-600 hover:text-[#F26522]"
           >
             Buka di Workspace →
@@ -73,7 +118,7 @@ export function PublicShareClient({ meetingId }: PublicShareClientProps) {
       </header>
 
       <main className="mx-auto max-w-4xl px-4 py-8 sm:px-8">
-        {!unlocked ? (
+        {!shareData.pinValid || !meeting ? (
           <div className="mx-auto max-w-md rounded-2xl border border-gray-200 bg-white p-6 text-center shadow-sm">
             <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-orange-50 text-[#F26522]">
               <Lock size={20} />
@@ -82,8 +127,7 @@ export function PublicShareClient({ meetingId }: PublicShareClientProps) {
               Notulen Ini Dilindungi PIN
             </h1>
             <p className="mt-1 text-xs text-gray-500">
-              Masukkan 4 digit PIN akses yang diberikan pemilik workspace (contoh
-              demo: <strong>2026</strong>).
+              Masukkan PIN akses yang diberikan pemilik workspace untuk membaca notulen ini.
             </p>
             <form onSubmit={handlePinSubmit} className="mt-4 space-y-3">
               <input
@@ -207,7 +251,7 @@ export function PublicShareClient({ meetingId }: PublicShareClientProps) {
               </div>
             </div>
 
-            {config.showTranscript ? (
+            {shareData.showTranscript ? (
               <div className="rounded-2xl border border-gray-200/80 bg-white p-6 shadow-2xs">
                 <h2 className="text-sm font-bold text-gray-900 mb-3">
                   Transkrip Lengkap

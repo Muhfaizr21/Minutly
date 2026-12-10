@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -12,38 +12,69 @@ import {
 } from "recharts";
 import { Pause, Play } from "lucide-react";
 import {
-  INITIAL_CRON_JOBS,
-  REMINDER_DELIVERY_LOGS,
-} from "@/lib/superadmin-data";
-import type { CronJobConfig } from "@/types/superadmin";
+  fetchSuperadminScheduler,
+  runSuperadminCronNow,
+  toggleSuperadminCron,
+} from "@/lib/superadmin-api";
+import type { CronJobConfig, ReminderDeliveryLog } from "@/types/superadmin";
 import { PageHeaderBar } from "@/components/superadmin/PageHeaderBar";
 
 const CARD =
   "rounded-xl border border-gray-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]";
 
 export function SchedulerPageClient() {
-  const [crons, setCrons] =
-    useState<readonly CronJobConfig[]>(INITIAL_CRON_JOBS);
+  const [crons, setCrons] = useState<readonly CronJobConfig[]>([]);
+  const [timezoneSeries, setTimezoneSeries] = useState<
+    readonly { readonly zona: string; readonly email: number; readonly slack: number; readonly wa: number }[]
+  >([]);
+  const [deliveryLogs, setDeliveryLogs] = useState<
+    readonly ReminderDeliveryLog[]
+  >([]);
   const [runMessage, setRunMessage] = useState<string | null>(null);
 
-  const togglePause = (id: string) => {
-    setCrons((prev) =>
-      prev.map((c) => (c.id === id ? { ...c, isPaused: !c.isPaused } : c)),
-    );
+  const reloadScheduler = useCallback(async () => {
+    const res = await fetchSuperadminScheduler();
+    if (res.success && res.data) {
+      setCrons(res.data.crons);
+      setTimezoneSeries(res.data.timezoneSeries);
+      setDeliveryLogs(res.data.deliveryLogs);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchSuperadminScheduler()
+      .then((res) => {
+        if (!active || !res.success || !res.data) return;
+        setCrons(res.data.crons);
+        setTimezoneSeries(res.data.timezoneSeries);
+        setDeliveryLogs(res.data.deliveryLogs);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const togglePause = async (id: string) => {
+    const res = await toggleSuperadminCron(id);
+    if (res.success) {
+      await reloadScheduler();
+    }
   };
 
-  const triggerManual = (cron: CronJobConfig) => {
-    setRunMessage(
-      `Cron ${cron.code} (${cron.name}) dipicu secara manual dan masuk antrean eksekusi.`,
-    );
+  const triggerManual = async (cron: CronJobConfig | undefined) => {
+    if (!cron) return;
+    const res = await runSuperadminCronNow(cron.id);
+    if (res.success) {
+      setRunMessage(
+        res.data?.message ??
+          res.message ??
+          `Cron ${cron.code} berhasil dijalankan.`,
+      );
+      await reloadScheduler();
+    }
   };
-
-  const chartData = [
-    { zona: "WIB", email: 180, slack: 92, wa: 40 },
-    { zona: "WITA", email: 38, slack: 16, wa: 10 },
-    { zona: "WIT", email: 11, slack: 5, wa: 2 },
-    { zona: "UTC", email: 29, slack: 16, wa: 0 },
-  ];
 
   return (
     <div className="flex flex-col">
@@ -67,7 +98,7 @@ export function SchedulerPageClient() {
           </h2>
           <div className="h-[200px] w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData} barSize={22}>
+              <BarChart data={[...timezoneSeries]} barSize={22}>
                 <CartesianGrid
                   strokeDasharray="3 3"
                   vertical={false}
@@ -113,7 +144,10 @@ export function SchedulerPageClient() {
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {crons.map((c) => (
-            <div key={c.id} className={`${CARD} flex flex-col justify-between gap-3`}>
+            <div
+              key={c.id}
+              className={`${CARD} flex flex-col justify-between gap-3`}
+            >
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <span className="rounded bg-orange-50 px-2 py-0.5 font-mono text-[11px] font-bold text-[#F26522]">
@@ -134,7 +168,7 @@ export function SchedulerPageClient() {
                   {c.scheduleLabel}
                 </p>
                 <p className="mt-1 text-[11px] text-gray-400">
-                  {c.timezoneBreakdown}
+                  {c.timezoneBreakdown} · Eksekusi hari ini: {c.sentToday}
                 </p>
               </div>
 
@@ -161,46 +195,52 @@ export function SchedulerPageClient() {
 
         <div className={CARD}>
           <h2 className="text-sm font-bold text-gray-900 mb-3">
-            Log Pengiriman Pengingat Terbaru
+            Log Pengiriman Pengingat Terbaru (reminder_logs)
           </h2>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-gray-200 text-[11px] font-bold uppercase text-gray-500">
-                  <th className="pb-2.5">Workspace</th>
-                  <th className="pb-2.5">PIC</th>
-                  <th className="pb-2.5">Kanal</th>
-                  <th className="pb-2.5">Zona</th>
-                  <th className="pb-2.5">Waktu</th>
-                  <th className="pb-2.5 text-right">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100">
-                {REMINDER_DELIVERY_LOGS.map((r) => (
-                  <tr key={r.id}>
-                    <td className="py-3 font-bold text-gray-900">
-                      {r.workspace}
-                    </td>
-                    <td className="py-3 text-gray-600">{r.picEmail}</td>
-                    <td className="py-3 text-gray-700">{r.channel}</td>
-                    <td className="py-3 text-gray-600">{r.timezone}</td>
-                    <td className="py-3 text-gray-500">{r.sentAt}</td>
-                    <td className="py-3 text-right">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                          r.status === "Terkirim"
-                            ? "bg-emerald-50 text-emerald-700"
-                            : "bg-rose-50 text-rose-600"
-                        }`}
-                      >
-                        {r.status}
-                      </span>
-                    </td>
+          {deliveryLogs.length === 0 ? (
+            <p className="py-8 text-center text-xs text-gray-400">
+              Belum ada pengiriman pengingat tercatat. Klik &quot;Jalankan WF-3 Sekarang&quot; untuk memicu pengingat To-Do aktif.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-gray-200 text-[11px] font-bold uppercase text-gray-500">
+                    <th className="pb-2.5">Workspace</th>
+                    <th className="pb-2.5">PIC</th>
+                    <th className="pb-2.5">Kanal</th>
+                    <th className="pb-2.5">Zona</th>
+                    <th className="pb-2.5">Waktu</th>
+                    <th className="pb-2.5 text-right">Status</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {deliveryLogs.map((r) => (
+                    <tr key={r.id}>
+                      <td className="py-3 font-bold text-gray-900">
+                        {r.workspace}
+                      </td>
+                      <td className="py-3 text-gray-600">{r.picEmail}</td>
+                      <td className="py-3 text-gray-700">{r.channel}</td>
+                      <td className="py-3 text-gray-600">{r.timezone}</td>
+                      <td className="py-3 text-gray-500">{r.sentAt}</td>
+                      <td className="py-3 text-right">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                            r.status === "Terkirim"
+                              ? "bg-emerald-50 text-emerald-700"
+                              : "bg-rose-50 text-rose-600"
+                          }`}
+                        >
+                          {r.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </div>
     </div>

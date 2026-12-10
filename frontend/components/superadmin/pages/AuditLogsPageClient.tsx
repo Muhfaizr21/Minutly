@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -11,7 +11,10 @@ import {
   YAxis,
 } from "recharts";
 import { ShieldAlert } from "lucide-react";
-import { AUDIT_LOGS, AUDIT_SEVERITY_SERIES } from "@/lib/superadmin-data";
+import {
+  fetchSuperadminAuditLogs,
+  type AuditLogsOverviewData,
+} from "@/lib/superadmin-api";
 import { exportRowsToCsv } from "@/lib/csv-export";
 import { PageHeaderBar } from "@/components/superadmin/PageHeaderBar";
 
@@ -19,14 +22,31 @@ const CARD =
   "rounded-xl border border-gray-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]";
 
 export function AuditLogsPageClient() {
+  const [data, setData] = useState<AuditLogsOverviewData>({
+    series: [],
+    logs: [],
+  });
   const [severityFilter, setSeverityFilter] = useState<
     "Semua" | "Info" | "Peringatan" | "Kritis"
   >("Semua");
 
+  useEffect(() => {
+    let active = true;
+    fetchSuperadminAuditLogs()
+      .then((res) => {
+        if (!active || !res.success || !res.data) return;
+        setData(res.data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const filtered =
     severityFilter === "Semua"
-      ? AUDIT_LOGS
-      : AUDIT_LOGS.filter((l) => l.severity === severityFilter);
+      ? data.logs
+      : data.logs.filter((l) => l.severity === severityFilter);
 
   const handleExportCsv = () => {
     exportRowsToCsv(
@@ -56,11 +76,11 @@ export function AuditLogsPageClient() {
       <div className="flex flex-col gap-5 px-4 sm:px-6 pb-8 pt-2">
         <div className={CARD}>
           <h2 className="text-sm font-bold text-gray-900 mb-3">
-            Aktivitas Keamanan &amp; Audit Mingguan
+            Aktivitas Keamanan &amp; Audit 7 Hari Terakhir (PostgreSQL)
           </h2>
           <div className="h-[190px] w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={[...AUDIT_SEVERITY_SERIES]} barSize={20}>
+              <BarChart data={[...data.series]} barSize={20}>
                 <CartesianGrid
                   strokeDasharray="3 3"
                   vertical={false}
@@ -115,58 +135,66 @@ export function AuditLogsPageClient() {
               Catatan Kronologis Aksi Sensitif
             </h2>
             <div className="flex items-center gap-1 rounded-lg border border-gray-200 bg-gray-50 p-1">
-              {(["Semua", "Info", "Peringatan", "Kritis"] as const).map((sv) => (
-                <button
-                  key={sv}
-                  type="button"
-                  onClick={() => setSeverityFilter(sv)}
-                  className={`rounded-md px-2.5 py-1 text-xs font-bold cursor-pointer ${
-                    severityFilter === sv
-                      ? "bg-[#F26522] text-white"
-                      : "text-gray-600 hover:bg-white"
-                  }`}
-                >
-                  {sv}
-                </button>
-              ))}
+              {(["Semua", "Info", "Peringatan", "Kritis"] as const).map(
+                (sv) => (
+                  <button
+                    key={sv}
+                    type="button"
+                    onClick={() => setSeverityFilter(sv)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                      severityFilter === sv
+                        ? "bg-[#F26522] text-white"
+                        : "text-gray-600 hover:bg-white"
+                    }`}
+                  >
+                    {sv}
+                  </button>
+                ),
+              )}
             </div>
           </div>
 
-          <div className="flex flex-col divide-y divide-gray-100">
-            {filtered.map((log) => (
-              <div
-                key={log.id}
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-3"
-              >
-                <div className="flex items-start gap-2.5">
-                  <ShieldAlert
-                    size={16}
-                    className={`mt-0.5 shrink-0 ${
-                      log.severity === "Kritis"
-                        ? "text-rose-600"
-                        : log.severity === "Peringatan"
-                          ? "text-amber-600"
-                          : "text-blue-600"
-                    }`}
-                  />
-                  <div>
-                    <p className="text-xs font-bold text-gray-900">
-                      {log.action}{" "}
-                      <span className="font-medium text-gray-500">
-                        — {log.target}
-                      </span>
-                    </p>
-                    <p className="text-[11px] text-gray-500">
-                      Aktor: {log.actor} · Alasan: {log.reason}
-                    </p>
+          {filtered.length === 0 ? (
+            <p className="py-8 text-center text-xs text-gray-400">
+              Belum ada catatan audit untuk kategori ini.
+            </p>
+          ) : (
+            <div className="flex flex-col divide-y divide-gray-100">
+              {filtered.map((log) => (
+                <div
+                  key={log.id}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-3"
+                >
+                  <div className="flex items-start gap-2.5">
+                    <ShieldAlert
+                      size={16}
+                      className={`mt-0.5 shrink-0 ${
+                        log.severity === "Kritis"
+                          ? "text-rose-600"
+                          : log.severity === "Peringatan"
+                            ? "text-amber-600"
+                            : "text-blue-600"
+                      }`}
+                    />
+                    <div>
+                      <p className="text-xs font-bold text-gray-900">
+                        {log.action}{" "}
+                        <span className="font-medium text-gray-500">
+                          — {log.target}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-gray-500">
+                        Aktor: {log.actor} · Alasan: {log.reason}
+                      </p>
+                    </div>
                   </div>
+                  <span className="text-[11px] font-medium text-gray-400">
+                    {log.createdAt}
+                  </span>
                 </div>
-                <span className="text-[11px] font-medium text-gray-400">
-                  {log.createdAt}
-                </span>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -11,7 +11,10 @@ import {
   YAxis,
 } from "recharts";
 import { Save } from "lucide-react";
-import { INITIAL_PROMPTS } from "@/lib/superadmin-data";
+import {
+  fetchSuperadminPrompts,
+  updateSuperadminPrompt,
+} from "@/lib/superadmin-api";
 import type { MasterPromptItem } from "@/types/superadmin";
 import { PageHeaderBar } from "@/components/superadmin/PageHeaderBar";
 
@@ -19,26 +22,68 @@ const CARD =
   "rounded-xl border border-gray-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]";
 
 export function PromptsPageClient() {
-  const [prompts, setPrompts] =
-    useState<readonly MasterPromptItem[]>(INITIAL_PROMPTS);
+  const [prompts, setPrompts] = useState<readonly MasterPromptItem[]>([]);
   const [savedId, setSavedId] = useState<string | null>(null);
+  const [savingAll, setSavingAll] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchSuperadminPrompts()
+      .then((res) => {
+        if (!active || !res.success || !res.data) return;
+        setPrompts(res.data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const persistPrompt = async (item: MasterPromptItem) => {
+    const res = await updateSuperadminPrompt(item);
+    if (res.success) {
+      setSavedId(item.id);
+      window.setTimeout(() => setSavedId(null), 2500);
+    }
+  };
 
   const handleModelChange = (id: string, model: string) => {
+    let updated: MasterPromptItem | null = null;
     setPrompts((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, model } : item)),
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        updated = { ...item, model };
+        return updated;
+      }),
     );
-    setSavedId(id);
+    if (updated) {
+      void persistPrompt(updated);
+    }
   };
 
   const handlePromptChange = (id: string, promptPreview: string) => {
     setPrompts((prev) =>
       prev.map((item) => (item.id === id ? { ...item, promptPreview } : item)),
     );
-    setSavedId(id);
+  };
+
+  const handleSaveAll = async () => {
+    setSavingAll(true);
+    try {
+      for (const item of prompts) {
+        await updateSuperadminPrompt(item);
+      }
+      if (prompts[0]) {
+        setSavedId(prompts[0].id);
+        window.setTimeout(() => setSavedId(null), 2500);
+      }
+    } finally {
+      setSavingAll(false);
+    }
   };
 
   const chartData = prompts.map((p) => ({
-    name: p.targetPlan,
+    name: p.name.split(" ")[0],
     runs: p.usageCount,
   }));
 
@@ -47,14 +92,14 @@ export function PromptsPageClient() {
       <PageHeaderBar
         title="Template & Prompt AI"
         breadcrumb="Template & Prompt AI"
-        primaryCtaLabel="Simpan Semua"
-        onPrimaryCtaClick={() => setSavedId("prm-1")}
+        primaryCtaLabel={savingAll ? "Menyimpan..." : "Simpan Semua"}
+        onPrimaryCtaClick={handleSaveAll}
       />
 
       <div className="flex flex-col gap-5 px-4 sm:px-6 pb-8 pt-2">
         <div className={CARD}>
           <h2 className="text-sm font-bold text-gray-900 mb-3">
-            Total Eksekusi System Prompt n8n per Paket
+            Total Pemakaian Preset Template Global (Sinkron ke Ruang User)
           </h2>
           <div className="h-[175px] w-full">
             <ResponsiveContainer width="100%" height="100%">
@@ -118,9 +163,16 @@ export function PromptsPageClient() {
                     <option value="gpt-4o-mini">gpt-4o-mini</option>
                     <option value="claude-sonnet-4">claude-sonnet-4</option>
                   </select>
+                  <button
+                    type="button"
+                    onClick={() => persistPrompt(item)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-bold text-gray-700 hover:bg-gray-50 cursor-pointer"
+                  >
+                    <Save size={12} /> Simpan
+                  </button>
                   {savedId === item.id ? (
                     <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
-                      <Save size={12} /> Tersimpan
+                      Tersimpan
                     </span>
                   ) : null}
                 </div>

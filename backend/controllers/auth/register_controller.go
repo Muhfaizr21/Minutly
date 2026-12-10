@@ -15,6 +15,15 @@ import (
 	authView "minutly-backend/views/auth"
 )
 
+var disposableDomains = map[string]bool{
+	"mailinator.com":    true,
+	"tempmail.com":      true,
+	"10minutemail.com":  true,
+	"yopmail.com":       true,
+	"guerrillamail.com": true,
+	"trashmail.com":     true,
+}
+
 type registerRequest struct {
 	FirstName     string `json:"firstName"`
 	LastName      string `json:"lastName"`
@@ -57,12 +66,25 @@ func (c *RegisterController) HandleRegister(w http.ResponseWriter, r *http.Reque
 		views.Fail(w, http.StatusBadRequest, "Nama depan dan nama belakang wajib diisi")
 		return
 	}
-	if _, err := mail.ParseAddress(email); err != nil {
+	parsedMail, err := mail.ParseAddress(email)
+	if err != nil {
 		views.Fail(w, http.StatusBadRequest, "Format email tidak valid")
 		return
 	}
 	if len(req.Password) < 8 {
 		views.Fail(w, http.StatusBadRequest, "Password minimal 8 karakter")
+		return
+	}
+
+	clientIP := strings.Split(r.RemoteAddr, ":")[0]
+	if fwd := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); fwd != "" {
+		clientIP = strings.TrimSpace(strings.Split(fwd, ",")[0])
+	}
+
+	parts := strings.Split(strings.ToLower(parsedMail.Address), "@")
+	if len(parts) == 2 && disposableDomains[parts[1]] && c.repo.IsDisposableBlockingEnabled() {
+		c.repo.RecordBlockedAttempt(clientIP, "Percobaan registrasi domain disposable: "+parts[1])
+		views.Fail(w, http.StatusBadRequest, authModel.ErrDisposableBlocked.Error())
 		return
 	}
 
@@ -82,6 +104,7 @@ func (c *RegisterController) HandleRegister(w http.ResponseWriter, r *http.Reque
 		Email:         email,
 		PasswordHash:  string(hashBytes),
 		WorkspaceName: workspaceName,
+		ClientIP:      clientIP,
 	})
 	if err != nil {
 		if errors.Is(err, authModel.ErrEmailAlreadyInUse) {

@@ -38,7 +38,7 @@ import {
 import { AdminModal } from "@/components/superadmin/AdminModal";
 import { ChartTooltip } from "@/components/user/shared/ChartTooltip";
 import { useUserWorkspace } from "@/hooks/useUserWorkspace";
-import { MEETING_FOLDERS, MEETING_OVERVIEW_SERIES } from "@/lib/user-data";
+import { MEETING_FOLDERS } from "@/lib/user-data";
 import type {
   MeetingFolder,
   MeetingStatus,
@@ -46,7 +46,7 @@ import type {
   TodoStatus,
 } from "@/types/user";
 
-type PeriodKey = keyof typeof MEETING_OVERVIEW_SERIES;
+type PeriodKey = "Minggu Ini" | "Bulan Ini" | "Kuartal Ini";
 type TrendMetricFilter = "ALL" | "completed" | "inProgress" | "todo";
 type StatusSliceKey = "Selesai" | "Dikerjakan" | "Menunggu" | "Terlambat";
 
@@ -181,8 +181,11 @@ export function UserDashboardOverview() {
     activities,
     teamMembers,
     integrations,
+    settings,
+    activePlan,
     quotaUsedMinutes,
     quotaLimitMinutes,
+    overviewSeries,
     globalSearch,
     updateTodoStatus,
     createTodo,
@@ -204,7 +207,7 @@ export function UserDashboardOverview() {
   const [taskTitle, setTaskTitle] = useState("");
   const [taskDesc, setTaskDesc] = useState("");
   const [taskAssigneeId, setTaskAssigneeId] = useState(
-    teamMembers[0]?.id ?? "tm-01",
+    teamMembers[0]?.id ?? "",
   );
   const [taskDueDate, setTaskDueDate] = useState("2026-12-15");
   const [taskPriority, setTaskPriority] = useState<TodoPriority>("Medium");
@@ -275,6 +278,16 @@ export function UserDashboardOverview() {
   }, [baseSearchedTodos, selectedPicId, folderMeetingIds, selectedSlice]);
 
   const openTodos = crossFilteredTodos.filter((t) => t.status !== "Done");
+  const doneTodosCount = baseSearchedTodos.filter(
+    (t) => t.status === "Done",
+  ).length;
+  const todoCompletionPct =
+    baseSearchedTodos.length === 0
+      ? 0
+      : Math.round((doneTodosCount / baseSearchedTodos.length) * 100);
+  const completedMeetingsCount = meetings.filter(
+    (m) => m.status === "Completed",
+  ).length;
   const overdueTodos = baseSearchedTodos.filter(
     (t) => t.isOverdue && t.status !== "Done",
   );
@@ -382,8 +395,8 @@ export function UserDashboardOverview() {
     createTodo({
       title: taskTitle,
       description: taskDesc || "Ditambahkan langsung dari Dashboard Workspace.",
-      meetingId: meetings[0]?.id ?? "mtg-01",
-      assigneeId: taskAssigneeId,
+      meetingId: meetings[0]?.id ?? "",
+      assigneeId: taskAssigneeId || teamMembers[0]?.id || "",
       dueDate: taskDueDate,
       priority: taskPriority,
       status: addTaskStatus,
@@ -459,10 +472,12 @@ export function UserDashboardOverview() {
                 {meetings.length}
               </span>
               <span className="inline-flex items-center text-[11px] font-bold text-emerald-600">
-                <ArrowUpRight size={13} /> 20%
+                <ArrowUpRight size={13} /> {completedMeetingsCount} selesai
               </span>
             </div>
-            <p className="text-[11px] text-gray-400">vs bulan lalu</p>
+            <p className="text-[11px] text-gray-400">
+              Paket aktif: {activePlan.name}
+            </p>
           </div>
         </div>
 
@@ -497,10 +512,12 @@ export function UserDashboardOverview() {
                 {openTodos.length}
               </span>
               <span className="inline-flex items-center text-[11px] font-bold text-emerald-600">
-                <ArrowDownRight size={13} /> 12%
+                <ArrowDownRight size={13} /> {todoCompletionPct}% tuntas
               </span>
             </div>
-            <p className="text-[11px] text-gray-400">dari rapat aktif</p>
+            <p className="text-[11px] text-gray-400">
+              {doneTodosCount} dari {baseSearchedTodos.length} tugas selesai
+            </p>
           </div>
         </div>
 
@@ -519,7 +536,9 @@ export function UserDashboardOverview() {
               </span>
             </div>
             <p className="text-[11px] text-gray-400">
-              Pengingat WF-3 aktif 08:00
+              {settings.dailyReminderEnabled
+                ? `Pengingat aktif ${settings.reminderTime}`
+                : "Pengingat harian nonaktif"}
             </p>
           </div>
         </div>
@@ -580,7 +599,7 @@ export function UserDashboardOverview() {
           <div className="mt-4 h-[230px] w-full">
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart
-                data={[...MEETING_OVERVIEW_SERIES[period]]}
+                data={[...(overviewSeries[period] ?? [])]}
                 margin={{ top: 10, right: 12, left: -18, bottom: 0 }}
               >
                 <defs>
@@ -720,29 +739,35 @@ export function UserDashboardOverview() {
           </div>
 
           <div className="mt-4 space-y-2.5">
-            {filteredMeetings.slice(0, 5).map((meeting) => (
-              <Link
-                key={meeting.id}
-                href={`/dashboard/meetings/${meeting.id}`}
-                className="flex items-center justify-between gap-3 rounded-xl border border-gray-100 px-3 py-2.5 hover:border-orange-200 hover:bg-orange-50/30 transition-colors"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-gray-900">
-                    {meeting.title}
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-gray-500">
-                    {meeting.folder} · {meeting.durationMinutes} mnt
-                  </p>
-                </div>
-                <span
-                  className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${getMeetingStatusBadge(
-                    meeting.status,
-                  )}`}
+            {filteredMeetings.length === 0 ? (
+              <p className="py-8 text-center text-xs text-gray-400">
+                Belum ada rapat tercatat. Klik &quot;+ New Meeting&quot; untuk memulai.
+              </p>
+            ) : (
+              filteredMeetings.slice(0, 5).map((meeting) => (
+                <Link
+                  key={meeting.id}
+                  href={`/dashboard/meetings/${meeting.id}`}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-gray-100 px-3 py-2.5 hover:border-orange-200 hover:bg-orange-50/30 transition-colors"
                 >
-                  {meeting.status}
-                </span>
-              </Link>
-            ))}
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-gray-900">
+                      {meeting.title}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-gray-500">
+                      {meeting.folder} · {meeting.durationMinutes} mnt
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${getMeetingStatusBadge(
+                      meeting.status,
+                    )}`}
+                  >
+                    {meeting.status}
+                  </span>
+                </Link>
+              ))
+            )}
           </div>
         </section>
 
@@ -859,31 +884,37 @@ export function UserDashboardOverview() {
           </div>
 
           <div className="mt-4 space-y-3">
-            {activities.slice(0, 4).map((act) => (
-              <div
-                key={act.id}
-                className="flex items-start justify-between gap-2.5"
-              >
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <span
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white ${act.actorBg}`}
-                  >
-                    {act.actorInitials}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-gray-900 truncate">
-                      {act.actorName}
-                    </p>
-                    <p className="text-[11px] text-gray-500 line-clamp-2">
-                      {act.actionText}
-                    </p>
+            {activities.length === 0 ? (
+              <p className="py-8 text-center text-xs text-gray-400">
+                Belum ada aktivitas workspace tercatat.
+              </p>
+            ) : (
+              activities.slice(0, 4).map((act) => (
+                <div
+                  key={act.id}
+                  className="flex items-start justify-between gap-2.5"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <span
+                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white ${act.actorBg}`}
+                    >
+                      {act.actorInitials}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-gray-900 truncate">
+                        {act.actorName}
+                      </p>
+                      <p className="text-[11px] text-gray-500 line-clamp-2">
+                        {act.actionText}
+                      </p>
+                    </div>
                   </div>
+                  <span className="shrink-0 text-[10px] font-medium text-gray-400">
+                    {act.timeAgo}
+                  </span>
                 </div>
-                <span className="shrink-0 text-[10px] font-medium text-gray-400">
-                  {act.timeAgo}
-                </span>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </section>
       </div>
@@ -1073,7 +1104,9 @@ export function UserDashboardOverview() {
                     {overdueTodos.length} Tugas Melewati Tenggat
                   </p>
                   <p className="text-[11px] text-rose-700 truncate">
-                    Mayoritas menunggu review PIC &amp; otorisasi Slack.
+                    {overdueTodos.length === 0
+                      ? "Seluruh Action Items masih sesuai jadwal."
+                      : `${overdueTodos.length} tugas membutuhkan tindak lanjut PIC segera.`}
                   </p>
                 </div>
                 <button
@@ -1117,10 +1150,13 @@ export function UserDashboardOverview() {
               <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-100 bg-emerald-50/50 px-3 py-2.5">
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-emerald-900">
-                    Efisiensi Tindak Lanjut WF-3
+                    Status Pengingat &amp; Penyelesaian
                   </p>
                   <p className="text-[11px] text-emerald-700 truncate">
-                    Pengingat H-1 pukul 08:00 WIB mempercepat penyelesaian 18%.
+                    {todoCompletionPct}% tuntas · Pengingat{" "}
+                    {settings.dailyReminderEnabled
+                      ? `aktif ${settings.reminderTime}`
+                      : "nonaktif"}
                   </p>
                 </div>
                 <Link

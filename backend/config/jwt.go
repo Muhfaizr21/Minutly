@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -10,6 +11,21 @@ import (
 	"time"
 )
 
+type claimsContextKeyType string
+
+const claimsContextKey claimsContextKeyType = "minutly_auth_claims"
+
+// ContextWithClaims attaches verified JWT claims to a request context.
+func ContextWithClaims(ctx context.Context, claims TokenClaims) context.Context {
+	return context.WithValue(ctx, claimsContextKey, claims)
+}
+
+// ClaimsFromContext retrieves verified JWT claims injected by auth middleware.
+func ClaimsFromContext(ctx context.Context) (TokenClaims, bool) {
+	claims, ok := ctx.Value(claimsContextKey).(TokenClaims)
+	return claims, ok
+}
+
 var (
 	ErrInvalidToken = errors.New("token tidak valid")
 	ErrExpiredToken = errors.New("sesi token sudah kedaluwarsa")
@@ -17,17 +33,20 @@ var (
 
 // TokenClaims represents authenticated session claims inside the JWT payload.
 type TokenClaims struct {
-	UserID      string `json:"sub"`
-	WorkspaceID string `json:"wid"`
-	Email       string `json:"email"`
-	Role        string `json:"role"`
-	IssuedAt    int64  `json:"iat"`
-	ExpiresAt   int64  `json:"exp"`
+	UserID        string `json:"sub"`
+	WorkspaceID   string `json:"wid"`
+	Email         string `json:"email"`
+	Role          string `json:"role"`
+	ReadOnly      bool   `json:"ro,omitempty"`
+	Impersonating bool   `json:"imp,omitempty"`
+	IssuedAt      int64  `json:"iat"`
+	ExpiresAt     int64  `json:"exp"`
 }
 
 // TokenService defines JWT signing and verification contract (DIP).
 type TokenService interface {
 	Sign(userID, workspaceID, email, role string, ttl time.Duration) (string, error)
+	SignWithOptions(claims TokenClaims, ttl time.Duration) (string, error)
 	Verify(token string) (TokenClaims, error)
 }
 
@@ -41,6 +60,15 @@ func NewHMACTokenService(secret string) *HMACTokenService {
 }
 
 func (s *HMACTokenService) Sign(userID, workspaceID, email, role string, ttl time.Duration) (string, error) {
+	return s.SignWithOptions(TokenClaims{
+		UserID:      userID,
+		WorkspaceID: workspaceID,
+		Email:       email,
+		Role:        role,
+	}, ttl)
+}
+
+func (s *HMACTokenService) SignWithOptions(claims TokenClaims, ttl time.Duration) (string, error) {
 	headerJSON, err := json.Marshal(map[string]string{
 		"alg": "HS256",
 		"typ": "JWT",
@@ -50,14 +78,9 @@ func (s *HMACTokenService) Sign(userID, workspaceID, email, role string, ttl tim
 	}
 
 	now := time.Now().Unix()
-	claims := TokenClaims{
-		UserID:      userID,
-		WorkspaceID: workspaceID,
-		Email:       email,
-		Role:        role,
-		IssuedAt:    now,
-		ExpiresAt:   now + int64(ttl.Seconds()),
-	}
+	claims.IssuedAt = now
+	claims.ExpiresAt = now + int64(ttl.Seconds())
+
 	claimsJSON, err := json.Marshal(claims)
 	if err != nil {
 		return "", err

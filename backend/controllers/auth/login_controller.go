@@ -68,10 +68,21 @@ func (c *LoginController) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !user.IsActive {
+		views.Fail(w, http.StatusForbidden, "Akun Anda dinonaktifkan oleh administrator")
+		return
+	}
+
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
 		views.Fail(w, http.StatusUnauthorized, "Email atau password salah")
 		return
 	}
+
+	clientIP := strings.Split(r.RemoteAddr, ":")[0]
+	if fwd := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); fwd != "" {
+		clientIP = strings.TrimSpace(strings.Split(fwd, ",")[0])
+	}
+	c.repo.UpdateLastLoginIP(user.ID, clientIP)
 
 	token, err := c.tokens.Sign(user.ID, user.WorkspaceID, user.Email, user.Role, sessionTokenTTL)
 	if err != nil {
@@ -106,8 +117,15 @@ func (c *LoginController) HandleMe(w http.ResponseWriter, r *http.Request) {
 		views.Fail(w, http.StatusUnauthorized, "Akun sesi tidak ditemukan")
 		return
 	}
+	if !user.IsActive {
+		views.Fail(w, http.StatusForbidden, "Akun sesi dinonaktifkan")
+		return
+	}
 
 	views.OK(w, "Sesi aktif valid", map[string]interface{}{
-		"user": authView.PresentUser(user),
+		"user":          authView.PresentUser(user),
+		"readOnly":      claims.ReadOnly,
+		"impersonating": claims.Impersonating,
+		"workspaceId":   claims.WorkspaceID,
 	})
 }

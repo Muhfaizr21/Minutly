@@ -25,6 +25,8 @@ export function CalendarPageClient() {
     calendarEvents,
     connectedCalendars,
     templates,
+    settings,
+    activePlan,
     toggleCalendarAutoJoin,
     toggleCalendarSource,
     addCalendarMeetingLink,
@@ -120,9 +122,9 @@ export function CalendarPageClient() {
         />
         <UserStatCard
           label="Estimasi Durasi Minggu Ini"
-          value={165}
+          value={calendarEvents.length * 45}
           unit="mnt"
-          subtitle="Cukup dalam kuota Pro aktif"
+          subtitle={`Batas paket ${activePlan.name}`}
           iconGradientClass="bg-gradient-to-br from-violet-500 to-purple-600 shadow-purple-500/20"
           icon={<Clock size={20} />}
         />
@@ -141,7 +143,7 @@ export function CalendarPageClient() {
               </h2>
               <p className="text-[11px] text-gray-500">
                 {connectedCalendars.google
-                  ? "Terhubung ke nadia@arkana.id · Sinkron tiap 5 mnt"
+                  ? `Terhubung ke ${settings.email || "akun Google"} · Sinkron otomatis`
                   : "Belum terhubung"}
               </p>
             </div>

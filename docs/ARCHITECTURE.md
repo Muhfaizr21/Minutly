@@ -109,11 +109,33 @@ sequenceDiagram
 | `support_tickets` | `id`, `workspace_id`, `reporter_id`, `category`, `meeting_id`, `priority`, `status`, `impersonation_expires_at` |
 | `admin_roles` | `id`, `user_id`, `admin_role` (`root_owner`, `devops`, `finance`, `support`), `permissions_json`, `two_factor_enabled` |
 | `api_keys` | `id`, `name`, `key_prefix`, `key_hash`, `rate_limit_rpm`, `is_active`, `last_used_at` |
-| `audit_logs` | `id`, `actor_id`, `action`, `target_type`, `target_id`, `reason`, `metadata_json`, `created_at` |
+| `audit_logs` | `id`, `actor_id`, `action`, `target_type`, `target_id`, `reason`, `severity`, `metadata_json`, `created_at` |
+| `coupons` | `id`, `code`, `discount_percent`, `max_uses`, `used_count`, `status`, `created_at` |
+| `system_settings` | `setting_key`, `setting_value`, `updated_at` (`maintenance_mode`, `max_file_mb`, `block_disposable_email`) |
+| `cron_schedules` | `id`, `code`, `name`, `schedule_label`, `timezone_breakdown`, `sent_today`, `failed_today`, `is_paused` |
+| `reminder_logs` | `id`, `workspace_id`, `pic_email`, `channel`, `timezone`, `status`, `sent_at` |
+| `oauth_providers` | `id`, `provider`, `client_id_preview`, `enabled` |
+| `blocked_ips` | `id`, `ip_address`, `reason`, `attempts`, `blocked_at` |
+| `user_sync_logs` | `id`, `workspace_id`, `meeting_id`, `meeting_title`, `workflow`, `provider`, `status`, `detail`, `created_at` |
+| `quota_requests` | `id`, `workspace_id`, `requested_minutes`, `reason`, `status`, `created_at` |
+| `meeting_comments` | `id`, `meeting_id`, `author_id`, `timestamp_sec`, `text`, `created_at` |
+| `calendar_events` | `id`, `workspace_id`, `title`, `starts_at`, `ends_at`, `platform`, `calendar_source`, `meeting_url`, `template_name`, `auto_join` |
 
 ---
 
-## 6. Spesifikasi 4 Workflow n8n
+## 6. Keamanan, Autentikasi & Isolasi Ruang (`Superadmin` vs `User`)
+1. **Middleware Backend (`backend/routes/middleware.go`):**
+   - `RequireSuperadmin`: memvalidasi JWT Bearer `role == "superadmin"`, memastikan `!claims.Impersonating` dan `users.is_active == TRUE` untuk seluruh endpoint `/api/superadmin/*` (menolak User biasa dengan `403 Forbidden`).
+   - `RequireUserWorkspace`: memvalidasi JWT Bearer `role IN ("admin", "member")` (atau token Impersonasi Read-Only), memblokir `superadmin` non-impersonasi (`403 Forbidden`), memvalidasi `workspaces.status == 'active'`, menolak mutasi bila `ReadOnly == true`, serta menghormati `system_settings.maintenance_mode`.
+   - Seluruh query tenant pada `models/user/` wajib difilter dengan `workspace_id = claims.WorkspaceID`.
+2. **Isolasi Ruang Frontend:**
+   - `SuperadminLayoutShell` (`role === "superadmin"`) dan `UserLayoutShell` (`role !== "superadmin"` atau sesi Impersonasi Read-Only aktif) dipisahkan tanpa shortcut lintas role di Topbar User.
+3. **Mode Eksekusi Internal (Tanpa n8n Eksternal):**
+   - Selama integrasi webhook n8n belum dihubungkan, pemrosesan notulen, ekstraksi `todos`, `job_logs`, `storage_objects`, `user_sync_logs`, cron `WF-3`/`WF-4`, serta pencatatan upgrade paket ke `financial_ledger` dijalankan secara native oleh controller & model Golang MVC terhadap PostgreSQL.
+
+---
+
+## 7. Spesifikasi 4 Workflow n8n
 
 | Workflow | Trigger | Tanggung Jawab |
 | :--- | :--- | :--- |
@@ -124,7 +146,7 @@ sequenceDiagram
 
 ---
 
-## 7. Kontrak Keamanan & Komunikasi Golang <-> n8n
+## 8. Kontrak Keamanan & Komunikasi Golang <-> n8n
 1. **Webhook Authentication:** Setiap request dari Golang ke n8n dan callback dari n8n ke Golang wajib menyertakan header `X-Minutly-Secret` yang divalidasi di middleware `routes/`.
 2. **Multi-Tenant Token Security:** n8n **tidak** menyimpan kredensial OAuth milik user di *n8n Credentials Store*. Token disimpan terenkripsi (AES-256) di PostgreSQL dan hanya dikirim sementara saat eksekusi WF-2 berlangsung.
 3. **Idempotency:** Callback endpoint di Golang memeriksa status `meeting_id` agar pemanggilan ulang (*retry*) tidak memotong kuota menit user dua kali.

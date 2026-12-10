@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   Building2,
   ChevronRight,
@@ -24,6 +24,7 @@ import {
   Workflow,
   X,
 } from "lucide-react";
+import { clearAuthSession } from "@/lib/api-client";
 import { SUPERADMIN_NAV_GROUPS } from "@/lib/superadmin-data";
 import type { SuperadminIconName } from "@/types/superadmin";
 import { MinutlyLogo } from "@/components/ui/MinutlyLogo";
@@ -31,6 +32,8 @@ import { MinutlyLogo } from "@/components/ui/MinutlyLogo";
 interface SuperadminSidebarProps {
   readonly mobileOpen: boolean;
   readonly onCloseMobile: () => void;
+  readonly failedJobsCount?: number;
+  readonly openTicketsCount?: number;
 }
 
 function SidebarIcon({ name }: { readonly name: SuperadminIconName }) {
@@ -74,14 +77,23 @@ function SidebarIcon({ name }: { readonly name: SuperadminIconName }) {
 export function SuperadminSidebar({
   mobileOpen,
   onCloseMobile,
+  failedJobsCount = 0,
+  openTicketsCount = 0,
 }: SuperadminSidebarProps) {
   const pathname = usePathname();
+  const router = useRouter();
+
+  const handleLogout = () => {
+    clearAuthSession();
+    onCloseMobile();
+    router.replace("/login");
+  };
 
   const sidebarBody = (
     <div className="flex h-full flex-col bg-white border-r border-gray-200 select-none">
       {/* Brand Header */}
       <div className="flex h-14 items-center justify-between px-4 border-b border-gray-100">
-        <Link href="/" className="flex items-center gap-2">
+        <Link href="/superadmin" className="flex items-center gap-2">
           <MinutlyLogo tone="primary" size="sm" />
           <span className="rounded bg-[#FFF3ED] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#F26522] border border-orange-200">
             Superadmin
@@ -98,7 +110,7 @@ export function SuperadminSidebar({
         </button>
       </div>
 
-      {/* Navigation Groups (15 Modul PRD Bahasa Indonesia) */}
+      {/* Navigation Groups */}
       <nav
         aria-label="Navigasi Superadmin"
         className="flex-1 overflow-y-auto px-3 py-4 flex flex-col gap-5"
@@ -114,6 +126,14 @@ export function SuperadminSidebar({
                 item.href === "/superadmin"
                   ? pathname === "/superadmin"
                   : pathname.startsWith(item.href);
+
+              let dynamicBadge: string | undefined = item.badge;
+              if (item.key === "pipeline" && failedJobsCount > 0) {
+                dynamicBadge = `${failedJobsCount} Gagal`;
+              }
+              if (item.key === "support" && openTicketsCount > 0) {
+                dynamicBadge = String(openTicketsCount);
+              }
 
               return (
                 <Link
@@ -146,9 +166,9 @@ export function SuperadminSidebar({
                     <span className="truncate">{item.label}</span>
                   </span>
 
-                  {item.badge ? (
+                  {dynamicBadge ? (
                     <span className="shrink-0 rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-600 border border-rose-200">
-                      {item.badge}
+                      {dynamicBadge}
                     </span>
                   ) : isActive ? (
                     <ChevronRight size={13} className="shrink-0 text-[#F26522]" />
@@ -162,13 +182,14 @@ export function SuperadminSidebar({
 
       {/* Bottom Footer Actions */}
       <div className="border-t border-gray-100 p-3 flex flex-col gap-1">
-        <Link
-          href="/login"
-          className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[12.5px] font-medium text-gray-600 hover:bg-gray-50 hover:text-gray-900 transition-colors"
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[12.5px] font-medium text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
         >
-          <LogOut size={15} className="text-gray-400" />
+          <LogOut size={15} />
           <span>Keluar Sesi</span>
-        </Link>
+        </button>
       </div>
     </div>
   );

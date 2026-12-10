@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Area,
@@ -25,20 +25,27 @@ import {
   Download,
   Landmark,
   Receipt,
+  RefreshCw,
   Search,
   TrendingUp,
   Wallet,
 } from "lucide-react";
 import {
-  EXPENSE_ALLOCATION_METRICS,
-  FINANCE_CASHFLOW_BY_PERIOD,
-  INITIAL_FINANCIAL_LEDGER,
-  MARGIN_DRIVERS,
-  PAYMENT_CHANNELS_METRICS,
-  REVENUE_CONTRIBUTORS,
-} from "@/lib/superadmin-data";
+  createFinanceEntry,
+  fetchSuperadminFinanceOverview,
+  verifyFinanceEntry,
+  type SuperadminFinanceLedgerItem,
+} from "@/lib/api-client";
 import { exportRowsToCsv } from "@/lib/csv-export";
-import type { FinancePeriodKey, FinancialLedgerEntry } from "@/types/superadmin";
+import type {
+  ExpenseAllocationMetric,
+  FinanceCashflowPoint,
+  FinancePeriodKey,
+  FinancialLedgerEntry,
+  MarginDriverMetric,
+  PaymentChannelMetric,
+  RevenueContributorPoint,
+} from "@/types/superadmin";
 import { PageHeaderBar } from "@/components/superadmin/PageHeaderBar";
 import { AdminModal } from "@/components/superadmin/AdminModal";
 
@@ -49,14 +56,46 @@ function formatRupiah(amount: number): string {
   return `Rp ${amount.toLocaleString("id-ID")}`;
 }
 
+function formatSmartRupiah(amountIdr: number): string {
+  if (amountIdr === 0) return "Rp 0";
+  if (Math.abs(amountIdr) < 1_000_000) {
+    return `Rp ${amountIdr.toLocaleString("id-ID")}`;
+  }
+  return `Rp ${(amountIdr / 1_000_000).toFixed(1)} jt`;
+}
+
 export function FinancePageClient() {
   const [period, setPeriod] = useState<FinancePeriodKey>("Bulanan");
   const [selectedContributorId, setSelectedContributorId] = useState<
     string | null
   >(null);
-  const [ledger, setLedger] = useState<readonly FinancialLedgerEntry[]>(
-    INITIAL_FINANCIAL_LEDGER,
+
+  const [cashflowSeries, setCashflowSeries] = useState<
+    readonly FinanceCashflowPoint[]
+  >([]);
+  const [contributors, setContributors] = useState<
+    readonly RevenueContributorPoint[]
+  >([]);
+  const [paymentChannels, setPaymentChannels] = useState<
+    readonly PaymentChannelMetric[]
+  >([]);
+  const [expenseAllocations, setExpenseAllocations] = useState<
+    readonly ExpenseAllocationMetric[]
+  >([]);
+  const [marginDrivers, setMarginDrivers] = useState<
+    readonly MarginDriverMetric[]
+  >([]);
+  const [ledger, setLedger] = useState<readonly SuperadminFinanceLedgerItem[]>(
+    [],
   );
+  const [totalRevenueIdr, setTotalRevenueIdr] = useState(0);
+  const [totalExpenseIdr, setTotalExpenseIdr] = useState(0);
+  const [totalNetIdr, setTotalNetIdr] = useState(0);
+  const [totalTaxIdr, setTotalTaxIdr] = useState(0);
+  const [pendingTotalIdr, setPendingTotalIdr] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [apiError, setApiError] = useState<string | null>(null);
+
   const [typeFilter, setTypeFilter] = useState<
     "Semua" | "Pemasukan" | "Pengeluaran" | "Refund"
   >("Semua");
@@ -71,23 +110,88 @@ export function FinancePageClient() {
   const [channel, setChannel] = useState("Transfer Bank Manual");
   const [amountInput, setAmountInput] = useState("1500000");
   const [notes, setNotes] = useState("");
+  const [modalError, setModalError] = useState("");
 
-  const cashflowSeries = FINANCE_CASHFLOW_BY_PERIOD[period];
-  const latestPoint = cashflowSeries[cashflowSeries.length - 1];
-  const totalRevenue = cashflowSeries.reduce(
-    (sum, p) => sum + p.pendapatanJuta,
-    0,
-  );
-  const totalExpense = cashflowSeries.reduce(
-    (sum, p) => sum + p.pengeluaranJuta,
-    0,
-  );
-  const totalNet = totalRevenue - totalExpense;
+  const refreshFinance = useCallback(async (targetPeriod: FinancePeriodKey) => {
+    setApiError(null);
+    try {
+      const res = await fetchSuperadminFinanceOverview(targetPeriod);
+      if (!res.success || !res.data) {
+        setApiError(res.error ?? "Gagal memuat rekap keuangan dari server.");
+        return;
+      }
+      setCashflowSeries(res.data.cashflowSeries);
+      setContributors(res.data.contributors);
+      setPaymentChannels(res.data.paymentChannels);
+      setExpenseAllocations(res.data.expenseAllocations);
+      setMarginDrivers(res.data.marginDrivers);
+      setLedger(res.data.ledger);
+      setTotalRevenueIdr(res.data.totalRevenueIdr);
+      setTotalExpenseIdr(res.data.totalExpenseIdr);
+      setTotalNetIdr(res.data.totalNetIdr);
+      setTotalTaxIdr(res.data.totalTaxIdr);
+      setPendingTotalIdr(res.data.pendingTotalIdr);
+    } catch {
+      setApiError(
+        "Tidak dapat terhubung ke backend Golang (http://localhost:8080).",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchSuperadminFinanceOverview(period)
+      .then((res) => {
+        if (!active) return;
+        if (!res.success || !res.data) {
+          setApiError(res.error ?? "Gagal memuat rekap keuangan dari server.");
+          return;
+        }
+        setCashflowSeries(res.data.cashflowSeries);
+        setContributors(res.data.contributors);
+        setPaymentChannels(res.data.paymentChannels);
+        setExpenseAllocations(res.data.expenseAllocations);
+        setMarginDrivers(res.data.marginDrivers);
+        setLedger(res.data.ledger);
+        setTotalRevenueIdr(res.data.totalRevenueIdr);
+        setTotalExpenseIdr(res.data.totalExpenseIdr);
+        setTotalNetIdr(res.data.totalNetIdr);
+        setTotalTaxIdr(res.data.totalTaxIdr);
+        setPendingTotalIdr(res.data.pendingTotalIdr);
+        setApiError(null);
+      })
+      .catch(() => {
+        if (active) {
+          setApiError(
+            "Tidak dapat terhubung ke backend Golang (http://localhost:8080).",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [period]);
+
   const marginPct =
-    totalRevenue > 0 ? ((totalNet / totalRevenue) * 100).toFixed(1) : "0.0";
+    totalRevenueIdr > 0
+      ? ((totalNetIdr / totalRevenueIdr) * 100).toFixed(1)
+      : "0.0";
 
-  const activeContributor = REVENUE_CONTRIBUTORS.find(
+  const activeContributor = contributors.find(
     (c) => c.id === selectedContributorId,
+  );
+  const totalContributorAmount = contributors.reduce(
+    (sum, c) => sum + c.amountJuta,
+    0,
+  );
+  const totalExpenseAmount = expenseAllocations.reduce(
+    (sum, ex) => sum + ex.amountJuta,
+    0,
   );
 
   const filteredLedger = ledger.filter((row) => {
@@ -95,48 +199,54 @@ export function FinancePageClient() {
     const q = searchQuery.trim().toLowerCase();
     const matchSearch =
       !q ||
-      row.id.toLowerCase().includes(q) ||
+      (row.shortCode ?? row.id).toLowerCase().includes(q) ||
       row.workspaceOrVendor.toLowerCase().includes(q) ||
       row.category.toLowerCase().includes(q);
     return matchType && matchSearch;
   });
 
-  const handleVerifyPending = (id: string) => {
-    setLedger((prev) =>
-      prev.map((row) =>
-        row.id === id ? { ...row, status: "Selesai" } : row,
-      ),
-    );
+  const handleVerifyPending = async (id: string) => {
+    try {
+      const res = await verifyFinanceEntry(id);
+      if (!res.success) {
+        setApiError(res.error ?? "Gagal memverifikasi jurnal keuangan.");
+        return;
+      }
+      await refreshFinance(period);
+    } catch {
+      setApiError("Gagal menghubungi server backend Golang.");
+    }
   };
 
-  const handleAddLedgerEntry = (e: React.FormEvent) => {
+  const handleAddLedgerEntry = async (e: React.FormEvent) => {
     e.preventDefault();
     const gross = Number.parseInt(amountInput, 10);
     if (!vendorOrWs.trim() || !Number.isFinite(gross) || gross <= 0) {
+      setModalError("Nama workspace/vendor dan nominal kotor wajib valid.");
       return;
     }
 
-    const tax = entryType === "Pemasukan" ? Math.round(gross * 0.11) : 0;
-    const net = gross - tax;
-
-    const newEntry: FinancialLedgerEntry = {
-      id: `FIN-2026-${110 + ledger.length}`,
-      entryType,
-      workspaceOrVendor: vendorOrWs.trim(),
-      category: category.trim(),
-      paymentChannel: channel,
-      grossAmountIdr: gross,
-      taxIdr: tax,
-      netAmountIdr: net,
-      status: entryType === "Refund" ? "Refund" : "Selesai",
-      recordedAt: "Baru saja",
-      notes: notes.trim() || "Pencatatan manual oleh Superadmin",
-    };
-
-    setLedger((prev) => [newEntry, ...prev]);
-    setVendorOrWs("");
-    setNotes("");
-    setEntryModalOpen(false);
+    setModalError("");
+    try {
+      const res = await createFinanceEntry({
+        entryType,
+        workspaceOrVendor: vendorOrWs.trim(),
+        category: category.trim(),
+        paymentChannel: channel,
+        grossAmountIdr: gross,
+        notes: notes.trim() || "Pencatatan manual oleh Superadmin",
+      });
+      if (!res.success) {
+        setModalError(res.error ?? "Gagal menyimpan jurnal ke PostgreSQL.");
+        return;
+      }
+      setVendorOrWs("");
+      setNotes("");
+      setEntryModalOpen(false);
+      await refreshFinance(period);
+    } catch {
+      setModalError("Gagal menghubungi server backend Golang.");
+    }
   };
 
   const handleExportCsv = () => {
@@ -156,7 +266,7 @@ export function FinancePageClient() {
         "Catatan",
       ],
       filteredLedger.map((r) => [
-        r.id,
+        r.shortCode ?? r.id,
         r.entryType,
         r.workspaceOrVendor,
         r.category,
@@ -174,36 +284,39 @@ export function FinancePageClient() {
   const kpiCards = [
     {
       label: `Pendapatan Kotor (${period})`,
-      value: `Rp ${totalRevenue.toFixed(1)} jt`,
-      sub: `Periode berjalan terakhir: Rp ${latestPoint.pendapatanJuta.toFixed(1)} jt`,
-      delta: "+19.4%",
+      value: formatSmartRupiah(totalRevenueIdr),
+      sub:
+        totalRevenueIdr === 0
+          ? "Belum ada pemasukan tercatat"
+          : `Akumulasi dari ${ledger.filter((r) => r.entryType === "Pemasukan").length} jurnal masuk`,
+      delta: totalRevenueIdr === 0 ? "0 transaksi" : "Riil DB",
       positive: true,
       iconBg: "bg-[#F26522]",
       icon: Wallet,
     },
     {
       label: `Total Pengeluaran (${period})`,
-      value: `Rp ${totalExpense.toFixed(1)} jt`,
+      value: formatSmartRupiah(totalExpenseIdr),
       sub: "API STT, LLM, R2 Storage & Worker n8n",
-      delta: "-4.2%",
+      delta: "Riil DB",
       positive: true,
       iconBg: "bg-[#1B4965]",
       icon: Coins,
     },
     {
       label: `Laba Bersih & Margin`,
-      value: `Rp ${totalNet.toFixed(1)} jt`,
+      value: formatSmartRupiah(totalNetIdr),
       sub: `Net profit margin ${marginPct}%`,
-      delta: "+22.1%",
-      positive: true,
+      delta: `${marginPct}%`,
+      positive: totalNetIdr >= 0,
       iconBg: "bg-[#10B981]",
       icon: TrendingUp,
     },
     {
       label: `Kewajiban PPN 11% & Refund`,
-      value: `Rp ${latestPoint.pajakJuta.toFixed(1)} jt`,
-      sub: "Dana refund / tertunda: Rp 2,1 jt",
-      delta: "Terekonsiliasi",
+      value: formatSmartRupiah(totalTaxIdr),
+      sub: `Dana refund / tertunda: ${formatSmartRupiah(pendingTotalIdr)}`,
+      delta: "PostgreSQL",
       positive: true,
       iconBg: "bg-[#7C3AED]",
       icon: Receipt,
@@ -216,8 +329,30 @@ export function FinancePageClient() {
         title="Rekap Keuangan Platform"
         breadcrumb="Rekap Keuangan"
         primaryCtaLabel="Catat Jurnal"
-        onPrimaryCtaClick={() => setEntryModalOpen(true)}
+        onPrimaryCtaClick={() => {
+          setModalError("");
+          setEntryModalOpen(true);
+        }}
       />
+
+      {apiError ? (
+        <div className="mx-4 sm:mx-6 mt-2 flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-800">
+          <span>{apiError}</span>
+          <button
+            type="button"
+            onClick={() => void refreshFinance(period)}
+            className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-rose-700 border border-rose-200 cursor-pointer"
+          >
+            <RefreshCw size={12} /> Muat Ulang
+          </button>
+        </div>
+      ) : null}
+
+      {loading && ledger.length === 0 ? (
+        <div className="mx-4 sm:mx-6 mt-4 rounded-xl border border-gray-200 bg-white p-8 text-center text-xs text-gray-500">
+          Memuat rekap keuangan dari PostgreSQL...
+        </div>
+      ) : null}
 
       <div className="flex flex-col gap-5 px-4 sm:px-6 pb-10 pt-2">
         {/* 4 Executive Financial KPIs */}
@@ -248,7 +383,13 @@ export function FinancePageClient() {
                     <span className="text-[11px] text-gray-400 truncate">
                       {k.sub}
                     </span>
-                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                    <span
+                      className={`inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        k.positive
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "bg-rose-50 text-rose-600"
+                      }`}
+                    >
                       {k.delta}
                       {k.positive ? (
                         <ArrowUpRight size={11} />
@@ -265,7 +406,6 @@ export function FinancePageClient() {
 
         {/* Row 2: Dynamic Cashflow ComposedChart + Revenue Contributors Donut */}
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-          {/* Cashflow & Net Profit Timeline */}
           <div className={`${CARD} xl:col-span-8`}>
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div>
@@ -274,7 +414,7 @@ export function FinancePageClient() {
                 </h2>
                 <p className="text-[11px] text-gray-500">
                   Arahkan kursor pada grafik untuk melihat rincian pendapatan,
-                  biaya API, pajak, dan laba bersih per titik waktu.
+                  biaya API, dan laba bersih dari PostgreSQL.
                 </p>
               </div>
 
@@ -360,7 +500,6 @@ export function FinancePageClient() {
             </div>
           </div>
 
-          {/* Interactive Revenue Contributor Donut */}
           <div className={`${CARD} xl:col-span-4 flex flex-col justify-between`}>
             <div>
               <div className="flex items-center justify-between mb-2">
@@ -386,21 +525,21 @@ export function FinancePageClient() {
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
                   <Pie
-                    data={[...REVENUE_CONTRIBUTORS]}
+                    data={[...contributors]}
                     dataKey="amountJuta"
                     nameKey="name"
                     innerRadius={48}
                     outerRadius={72}
                     paddingAngle={3}
                     onClick={(_, index) => {
-                      const clicked = REVENUE_CONTRIBUTORS[index];
+                      const clicked = contributors[index];
                       if (!clicked) return;
                       setSelectedContributorId((prev) =>
                         prev === clicked.id ? null : clicked.id,
                       );
                     }}
                   >
-                    {REVENUE_CONTRIBUTORS.map((item) => (
+                    {contributors.map((item) => (
                       <Cell
                         key={item.id}
                         fill={item.color}
@@ -429,13 +568,15 @@ export function FinancePageClient() {
               </ResponsiveContainer>
               <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
                 <span className="text-[10px] font-semibold text-gray-400">
-                  {activeContributor ? activeContributor.name.split(" ")[1] : "Total"}
+                  {activeContributor
+                    ? activeContributor.name.split(" ")[0]
+                    : "Total"}
                 </span>
                 <span className="text-sm font-extrabold text-gray-900">
                   Rp{" "}
                   {(activeContributor
                     ? activeContributor.amountJuta
-                    : 194.8
+                    : totalContributorAmount
                   ).toFixed(1)}
                   jt
                 </span>
@@ -443,7 +584,7 @@ export function FinancePageClient() {
             </div>
 
             <div className="flex flex-col gap-2 border-t border-gray-100 pt-3">
-              {REVENUE_CONTRIBUTORS.map((c) => (
+              {contributors.map((c) => (
                 <button
                   key={c.id}
                   type="button"
@@ -478,7 +619,6 @@ export function FinancePageClient() {
 
         {/* Row 3: Payment Channels + Expense Breakdown + Margin Drivers */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          {/* Payment Gateway Channels */}
           <div className={CARD}>
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-sm font-bold text-gray-900">
@@ -491,7 +631,7 @@ export function FinancePageClient() {
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
                   layout="vertical"
-                  data={[...PAYMENT_CHANNELS_METRICS]}
+                  data={[...paymentChannels]}
                   margin={{ top: 0, right: 12, left: 0, bottom: 0 }}
                   barSize={14}
                 >
@@ -522,7 +662,7 @@ export function FinancePageClient() {
             </div>
 
             <div className="divide-y divide-gray-100 text-[11px]">
-              {PAYMENT_CHANNELS_METRICS.map((ch) => (
+              {paymentChannels.map((ch) => (
                 <div
                   key={ch.channel}
                   className="flex items-center justify-between py-1.5"
@@ -538,14 +678,13 @@ export function FinancePageClient() {
             </div>
           </div>
 
-          {/* Expense Allocation Breakdown */}
           <div className={CARD}>
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-sm font-bold text-gray-900">
                 Alokasi Pos Pengeluaran
               </h2>
               <span className="text-xs font-bold text-rose-600">
-                Rp 39,4 jt
+                Rp {totalExpenseAmount.toFixed(1)} jt
               </span>
             </div>
 
@@ -553,7 +692,7 @@ export function FinancePageClient() {
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
                   layout="vertical"
-                  data={[...EXPENSE_ALLOCATION_METRICS]}
+                  data={[...expenseAllocations]}
                   margin={{ top: 0, right: 12, left: 0, bottom: 0 }}
                   barSize={14}
                 >
@@ -584,7 +723,7 @@ export function FinancePageClient() {
             </div>
 
             <div className="divide-y divide-gray-100 text-[11px]">
-              {EXPENSE_ALLOCATION_METRICS.map((ex) => (
+              {expenseAllocations.map((ex) => (
                 <div
                   key={ex.category}
                   className="flex items-center justify-between py-1.5"
@@ -600,7 +739,6 @@ export function FinancePageClient() {
             </div>
           </div>
 
-          {/* Margin Variance Drivers & Actions */}
           <div className={CARD}>
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-sm font-bold text-gray-900">
@@ -609,7 +747,7 @@ export function FinancePageClient() {
             </div>
 
             <div className="flex flex-col gap-2.5">
-              {MARGIN_DRIVERS.map((drv) => (
+              {marginDrivers.map((drv) => (
                 <div
                   key={drv.id}
                   className="rounded-lg border border-gray-200 p-3 flex flex-col gap-1.5"
@@ -653,8 +791,7 @@ export function FinancePageClient() {
                 Buku Besar Transaksi &amp; Rekonsiliasi Keuangan
               </h2>
               <p className="text-[11px] text-gray-500">
-                Seluruh mutasi pemasukan langganan, pembayaran tagihan API, dan
-                pengembalian dana
+                Seluruh mutasi dari tabel PostgreSQL financial_ledger
               </p>
             </div>
 
@@ -717,10 +854,22 @@ export function FinancePageClient() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
+                {filteredLedger.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={8}
+                      className="py-8 text-center text-xs text-gray-400"
+                    >
+                      {loading
+                        ? "Memuat jurnal keuangan..."
+                        : "Belum ada transaksi pada tabel financial_ledger (Rp 0). Klik \"Catat Jurnal\" untuk mencatat mutasi pertama."}
+                    </td>
+                  </tr>
+                ) : null}
                 {filteredLedger.map((row) => (
                   <tr key={row.id} className="hover:bg-gray-50/70">
                     <td className="py-3.5 pr-3 font-mono font-bold text-gray-900">
-                      {row.id}
+                      {row.shortCode ?? row.id}
                       <p className="font-sans text-[10px] font-normal text-gray-400">
                         {row.recordedAt}
                       </p>
@@ -769,7 +918,7 @@ export function FinancePageClient() {
                       {row.status === "Tertunda" ? (
                         <button
                           type="button"
-                          onClick={() => handleVerifyPending(row.id)}
+                          onClick={() => void handleVerifyPending(row.id)}
                           className="inline-flex items-center gap-1 rounded-md bg-[#F26522] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#dc5618] cursor-pointer"
                         >
                           <CheckCircle2 size={11} /> Verifikasi
@@ -897,6 +1046,10 @@ export function FinancePageClient() {
               className="h-9 w-full rounded-lg border border-gray-200 px-3 text-xs"
             />
           </div>
+
+          {modalError ? (
+            <p className="text-xs font-semibold text-rose-600">{modalError}</p>
+          ) : null}
 
           <div className="flex justify-end gap-2 pt-2">
             <button

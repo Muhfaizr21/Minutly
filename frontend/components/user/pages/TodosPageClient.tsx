@@ -56,16 +56,16 @@ export function TodosPageClient() {
   const [draggedTodoId, setDraggedTodoId] = useState<string | null>(null);
   const [dragOverStatus, setDragOverStatus] = useState<TodoStatus | null>(null);
   const [bulkAssigneeId, setBulkAssigneeId] = useState(
-    teamMembers[0]?.id ?? "tm-01",
+    teamMembers[0]?.id ?? "",
   );
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [newMeetingId, setNewMeetingId] = useState(
-    meetings[0]?.id ?? "mtg-01",
+    meetings[0]?.id ?? "",
   );
   const [newAssigneeId, setNewAssigneeId] = useState(
-    teamMembers[0]?.id ?? "tm-01",
+    teamMembers[0]?.id ?? "",
   );
   const [newDue, setNewDue] = useState("2026-12-16");
   const [newPriority, setNewPriority] = useState<TodoPriority>("High");

@@ -124,7 +124,7 @@ export function MeetingDetailClient({ meetingId }: MeetingDetailClientProps) {
   const [renameTo, setRenameTo] = useState("");
   const [newTodoTitle, setNewTodoTitle] = useState("");
   const [newTodoAssignee, setNewTodoAssignee] = useState(
-    teamMembers[0]?.id ?? "tm-01",
+    teamMembers[0]?.id ?? "",
   );
   const [newTodoPriority, setNewTodoPriority] =
     useState<TodoPriority>("Medium");
@@ -250,7 +250,7 @@ export function MeetingDetailClient({ meetingId }: MeetingDetailClientProps) {
       title: newTodoTitle,
       description: `Ditambahkan dari detail rapat "${meeting.title}".`,
       meetingId: meeting.id,
-      assigneeId: newTodoAssignee,
+      assigneeId: newTodoAssignee || teamMembers[0]?.id || "",
       dueDate: "2026-12-16",
       priority: newTodoPriority,
       status: "To Do",

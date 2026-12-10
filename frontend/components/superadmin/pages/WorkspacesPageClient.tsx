@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -10,8 +10,12 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { AlertTriangle, Ban, Plus, Search } from "lucide-react";
-import { INITIAL_WORKSPACES } from "@/lib/superadmin-data";
+import { AlertTriangle, Ban, Plus, RefreshCw, Search } from "lucide-react";
+import {
+  adjustWorkspaceQuota,
+  fetchSuperadminWorkspaces,
+  toggleWorkspaceSuspend,
+} from "@/lib/api-client";
 import type { TenantWorkspace } from "@/types/superadmin";
 import { PageHeaderBar } from "@/components/superadmin/PageHeaderBar";
 import { AdminModal } from "@/components/superadmin/AdminModal";
@@ -20,8 +24,9 @@ const CARD =
   "rounded-xl border border-gray-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]";
 
 export function WorkspacesPageClient() {
-  const [workspaces, setWorkspaces] =
-    useState<readonly TenantWorkspace[]>(INITIAL_WORKSPACES);
+  const [workspaces, setWorkspaces] = useState<readonly TenantWorkspace[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [apiError, setApiError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [planFilter, setPlanFilter] = useState<"Semua" | "Free" | "Pro" | "Team">(
     "Semua",
@@ -32,6 +37,52 @@ export function WorkspacesPageClient() {
   const [bonusMinutes, setBonusMinutes] = useState("100");
   const [adjustReason, setAdjustReason] = useState("");
   const [modalError, setModalError] = useState("");
+
+  const loadWorkspaces = useCallback(async () => {
+    setLoading(true);
+    setApiError(null);
+    try {
+      const res = await fetchSuperadminWorkspaces();
+      if (!res.success || !res.data) {
+        setApiError(res.error ?? "Gagal memuat data workspace dari server.");
+        return;
+      }
+      setWorkspaces(res.data);
+    } catch {
+      setApiError(
+        "Tidak dapat terhubung ke backend Golang (http://localhost:8080).",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchSuperadminWorkspaces()
+      .then((res) => {
+        if (!active) return;
+        if (!res.success || !res.data) {
+          setApiError(res.error ?? "Gagal memuat data workspace dari server.");
+          return;
+        }
+        setWorkspaces(res.data);
+        setApiError(null);
+      })
+      .catch(() => {
+        if (active) {
+          setApiError(
+            "Tidak dapat terhubung ke backend Golang (http://localhost:8080).",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const filtered = workspaces.filter((ws) => {
     const matchPlan = planFilter === "Semua" || ws.plan === planFilter;
@@ -50,7 +101,7 @@ export function WorkspacesPageClient() {
     setModalError("");
   };
 
-  const handleSubmitQuota = (e: React.FormEvent) => {
+  const handleSubmitQuota = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!quotaModalWs) return;
     const parsed = Number.parseInt(bonusMinutes, 10);
@@ -63,27 +114,34 @@ export function WorkspacesPageClient() {
       return;
     }
 
-    setWorkspaces((prev) =>
-      prev.map((ws) =>
-        ws.id === quotaModalWs.id
-          ? { ...ws, limitMinutes: ws.limitMinutes + parsed }
-          : ws,
-      ),
-    );
-    setQuotaModalWs(null);
+    try {
+      const res = await adjustWorkspaceQuota(
+        quotaModalWs.id,
+        parsed,
+        adjustReason.trim(),
+      );
+      if (!res.success) {
+        setModalError(res.error ?? "Gagal menambah kuota.");
+        return;
+      }
+      setQuotaModalWs(null);
+      await loadWorkspaces();
+    } catch {
+      setModalError("Gagal menghubungi server backend Golang.");
+    }
   };
 
-  const handleToggleSuspend = (id: string) => {
-    setWorkspaces((prev) =>
-      prev.map((ws) =>
-        ws.id === id
-          ? {
-              ...ws,
-              status: ws.status === "Aktif" ? "Ditangguhkan" : "Aktif",
-            }
-          : ws,
-      ),
-    );
+  const handleToggleSuspend = async (id: string) => {
+    try {
+      const res = await toggleWorkspaceSuspend(id);
+      if (res.success) {
+        await loadWorkspaces();
+      } else {
+        setApiError(res.error ?? "Gagal mengubah status workspace.");
+      }
+    } catch {
+      setApiError("Gagal menghubungi server backend Golang.");
+    }
   };
 
   const chartData = workspaces.map((ws) => ({
@@ -98,8 +156,29 @@ export function WorkspacesPageClient() {
         title="Workspace & Pengguna"
         breadcrumb="Workspace & Pengguna"
         primaryCtaLabel="Tambah Kuota Manual"
-        onPrimaryCtaClick={() => handleOpenQuotaModal(workspaces[0])}
+        onPrimaryCtaClick={() => {
+          if (workspaces[0]) handleOpenQuotaModal(workspaces[0]);
+        }}
       />
+
+      {apiError ? (
+        <div className="mx-4 sm:mx-6 mt-2 flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-800">
+          <span>{apiError}</span>
+          <button
+            type="button"
+            onClick={() => void loadWorkspaces()}
+            className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-rose-700 border border-rose-200 cursor-pointer"
+          >
+            <RefreshCw size={12} /> Muat Ulang
+          </button>
+        </div>
+      ) : null}
+
+      {loading && workspaces.length === 0 ? (
+        <div className="mx-4 sm:mx-6 mt-4 rounded-xl border border-gray-200 bg-white p-8 text-center text-xs text-gray-500">
+          Memuat data workspace dari PostgreSQL...
+        </div>
+      ) : null}
 
       <div className="flex flex-col gap-5 px-4 sm:px-6 pb-8 pt-2">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">

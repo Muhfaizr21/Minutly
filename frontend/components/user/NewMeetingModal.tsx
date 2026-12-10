@@ -95,7 +95,7 @@ export function NewMeetingModal() {
     }
   };
 
-  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setErrorMsg(null);
 
@@ -108,7 +108,7 @@ export function NewMeetingModal() {
         setErrorMsg("Silakan pilih file audio/video rapat terlebih dahulu.");
         return;
       }
-      const created = createMeeting({
+      const created = await createMeeting({
         title,
         tag,
         language,
@@ -119,7 +119,11 @@ export function NewMeetingModal() {
         ),
         sourceType: "upload",
       });
-      setSubmittedMeetingId(created.id);
+      if (created) {
+        setSubmittedMeetingId(created.id);
+      } else {
+        setErrorMsg("Gagal memproses rapat (cek sisa kuota, batas paket, atau mode pemeliharaan).");
+      }
       return;
     }
 
@@ -133,7 +137,7 @@ export function NewMeetingModal() {
         return;
       }
       setIsRecording(false);
-      const created = createMeeting({
+      const created = await createMeeting({
         title,
         tag,
         language,
@@ -141,7 +145,11 @@ export function NewMeetingModal() {
         durationMinutes: Math.max(1, Math.ceil(recordSeconds / 60)),
         sourceType: "record",
       });
-      setSubmittedMeetingId(created.id);
+      if (created) {
+        setSubmittedMeetingId(created.id);
+      } else {
+        setErrorMsg("Gagal memproses rekaman rapat.");
+      }
       return;
     }
 
@@ -150,7 +158,7 @@ export function NewMeetingModal() {
       setErrorMsg(transcriptCheck.error ?? "Transkrip tidak valid.");
       return;
     }
-    const created = createMeeting({
+    const created = await createMeeting({
       title,
       tag,
       language,
@@ -159,7 +167,11 @@ export function NewMeetingModal() {
       sourceType: "transcript",
       rawTranscript,
     });
-    setSubmittedMeetingId(created.id);
+    if (created) {
+      setSubmittedMeetingId(created.id);
+    } else {
+      setErrorMsg("Gagal memproses transkrip rapat.");
+    }
   };
 
   return (

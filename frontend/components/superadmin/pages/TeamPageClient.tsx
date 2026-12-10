@@ -1,8 +1,12 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { ShieldCheck, UserPlus } from "lucide-react";
-import { INITIAL_ADMIN_TEAM } from "@/lib/superadmin-data";
+import {
+  fetchSuperadminTeam,
+  inviteSuperadminAdmin,
+  toggleSuperadminAdminStatus,
+} from "@/lib/superadmin-api";
 import type { InternalAdminUser } from "@/types/superadmin";
 import { PageHeaderBar } from "@/components/superadmin/PageHeaderBar";
 import { AdminModal } from "@/components/superadmin/AdminModal";
@@ -19,7 +23,7 @@ const PERMISSION_MATRIX = [
     support: false,
   },
   {
-    feature: "Retry Job Pipeline n8n & System Config",
+    feature: "Retry Job Pipeline & System Config",
     owner: true,
     devops: true,
     finance: false,
@@ -33,7 +37,7 @@ const PERMISSION_MATRIX = [
     support: false,
   },
   {
-    feature: "Kompensasi Kuota (Maks 100 mnt) & Dukungan",
+    feature: "Kompensasi Kuota & Dukungan Impersonasi",
     owner: true,
     devops: false,
     finance: false,
@@ -42,32 +46,63 @@ const PERMISSION_MATRIX = [
 ] as const;
 
 export function TeamPageClient() {
-  const [admins, setAdmins] =
-    useState<readonly InternalAdminUser[]>(INITIAL_ADMIN_TEAM);
+  const [admins, setAdmins] = useState<readonly InternalAdminUser[]>([]);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [role, setRole] =
     useState<InternalAdminUser["role"]>("Dukungan Pelanggan");
+  const [feedback, setFeedback] = useState<string | null>(null);
 
-  const handleInvite = (e: React.FormEvent) => {
+  const reloadTeam = useCallback(async () => {
+    const res = await fetchSuperadminTeam();
+    if (res.success && res.data) {
+      setAdmins(res.data);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchSuperadminTeam()
+      .then((res) => {
+        if (!active || !res.success || !res.data) return;
+        setAdmins(res.data);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleInvite = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !email.trim()) return;
-    setAdmins((prev) => [
-      {
-        id: `adm-${prev.length + 1}`,
-        name: name.trim(),
-        email: email.trim(),
-        role,
-        twoFactorEnabled: false,
-        lastLoginIp: "Menunggu aktivasi",
-        status: "Aktif",
-      },
-      ...prev,
-    ]);
+    const res = await inviteSuperadminAdmin({
+      name: name.trim(),
+      email: email.trim(),
+      role,
+    });
+    if (!res.success) {
+      setFeedback(res.error ?? "Gagal mengundang operator internal");
+      return;
+    }
     setName("");
     setEmail("");
     setInviteOpen(false);
+    setFeedback(
+      res.message ?? "Operator internal ditambahkan ke database PostgreSQL.",
+    );
+    await reloadTeam();
+  };
+
+  const handleToggleStatus = async (userId: string) => {
+    const res = await toggleSuperadminAdminStatus(userId);
+    if (!res.success) {
+      setFeedback(res.error ?? "Tidak dapat mengubah status operator ini");
+      return;
+    }
+    setFeedback(null);
+    await reloadTeam();
   };
 
   return (
@@ -80,9 +115,15 @@ export function TeamPageClient() {
       />
 
       <div className="flex flex-col gap-5 px-4 sm:px-6 pb-8 pt-2">
+        {feedback ? (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900">
+            {feedback}
+          </div>
+        ) : null}
+
         <div className={CARD}>
           <h2 className="text-sm font-bold text-gray-900 mb-3">
-            Daftar Operator Superadmin Minutly
+            Daftar Operator Superadmin Minutly (PostgreSQL)
           </h2>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
@@ -123,21 +164,7 @@ export function TeamPageClient() {
                     <td className="py-3.5 text-right">
                       <button
                         type="button"
-                        onClick={() =>
-                          setAdmins((prev) =>
-                            prev.map((a) =>
-                              a.id === adm.id
-                                ? {
-                                    ...a,
-                                    status:
-                                      a.status === "Aktif"
-                                        ? "Nonaktif"
-                                        : "Aktif",
-                                  }
-                                : a,
-                            ),
-                          )
-                        }
+                        onClick={() => handleToggleStatus(adm.id)}
                         className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold cursor-pointer ${
                           adm.status === "Aktif"
                             ? "bg-emerald-50 text-emerald-700"
@@ -198,7 +225,7 @@ export function TeamPageClient() {
       <AdminModal
         isOpen={inviteOpen}
         title="Undang Admin Internal Baru"
-        description="Operator baru wajib mengaktifkan 2FA saat pertama kali masuk."
+        description="Akun baru dibuat dengan password awal Minutly123! dan peran RBAC di PostgreSQL."
         onClose={() => setInviteOpen(false)}
       >
         <form onSubmit={handleInvite} className="flex flex-col gap-3.5">
