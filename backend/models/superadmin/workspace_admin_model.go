@@ -3,6 +3,7 @@ package superadmin
 import (
 	"database/sql"
 	"errors"
+	"strings"
 )
 
 var ErrWorkspaceNotFound = errors.New("workspace tidak ditemukan")
@@ -23,6 +24,7 @@ type TenantWorkspaceRecord struct {
 // WorkspaceAdminRepository defines the persistence contract for Superadmin workspace management (DIP).
 type WorkspaceAdminRepository interface {
 	ListWorkspaces() ([]TenantWorkspaceRecord, error)
+	ListWorkspacesPaginated(limit, offset int, search, planFilter string) ([]TenantWorkspaceRecord, int, error)
 	AdjustQuota(workspaceID string, bonusMinutes int, reason string) error
 	ToggleSuspend(workspaceID string) (string, error)
 }
@@ -37,6 +39,36 @@ func NewPostgresWorkspaceAdminModel(db *sql.DB) *PostgresWorkspaceAdminModel {
 }
 
 func (m *PostgresWorkspaceAdminModel) ListWorkspaces() ([]TenantWorkspaceRecord, error) {
+	items, _, err := m.ListWorkspacesPaginated(100, 0, "", "")
+	return items, err
+}
+
+func (m *PostgresWorkspaceAdminModel) ListWorkspacesPaginated(limit, offset int, search, planFilter string) ([]TenantWorkspaceRecord, int, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	cleanSearch := strings.TrimSpace(search)
+	cleanPlan := strings.ToLower(strings.TrimSpace(planFilter))
+	if cleanPlan == "semua" {
+		cleanPlan = ""
+	}
+
+	var total int
+	err := m.db.QueryRow(`
+		SELECT COUNT(*)
+		FROM workspaces w
+		WHERE ($1 = '' OR w.name ILIKE '%' || $1 || '%' OR EXISTS (
+			SELECT 1 FROM users u WHERE u.workspace_id = w.id AND u.email ILIKE '%' || $1 || '%'
+		))
+		AND ($2 = '' OR w.plan_id = $2)
+	`, cleanSearch, cleanPlan).Scan(&total)
+	if err != nil {
+		return nil, 0, err
+	}
+
 	rows, err := m.db.Query(`
 		SELECT
 			w.id::text,
@@ -59,14 +91,19 @@ func (m *PostgresWorkspaceAdminModel) ListWorkspaces() ([]TenantWorkspaceRecord,
 				LIMIT 1
 			), '') AS last_job_error
 		FROM workspaces w
+		WHERE ($1 = '' OR w.name ILIKE '%' || $1 || '%' OR EXISTS (
+			SELECT 1 FROM users u WHERE u.workspace_id = w.id AND u.email ILIKE '%' || $1 || '%'
+		))
+		AND ($2 = '' OR w.plan_id = $2)
 		ORDER BY w.created_at DESC
-	`)
+		LIMIT $3 OFFSET $4
+	`, cleanSearch, cleanPlan, limit, offset)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 
-	var result []TenantWorkspaceRecord
+	result := make([]TenantWorkspaceRecord, 0)
 	for rows.Next() {
 		var rec TenantWorkspaceRecord
 		if scanErr := rows.Scan(
@@ -80,12 +117,12 @@ func (m *PostgresWorkspaceAdminModel) ListWorkspaces() ([]TenantWorkspaceRecord,
 			&rec.Status,
 			&rec.LastJobError,
 		); scanErr != nil {
-			return nil, scanErr
+			return nil, 0, scanErr
 		}
 		result = append(result, rec)
 	}
 
-	return result, rows.Err()
+	return result, total, rows.Err()
 }
 
 func (m *PostgresWorkspaceAdminModel) AdjustQuota(workspaceID string, bonusMinutes int, reason string) error {

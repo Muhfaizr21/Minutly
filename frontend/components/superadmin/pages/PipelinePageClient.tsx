@@ -11,6 +11,7 @@ import {
   YAxis,
 } from "recharts";
 import { RefreshCw } from "lucide-react";
+import type { PaginationMeta } from "@/lib/api-client";
 import {
   fetchSuperadminPipeline,
   retryAllFailedJobs,
@@ -18,12 +19,15 @@ import {
 } from "@/lib/superadmin-api";
 import type { PipelineJobItem } from "@/types/superadmin";
 import { PageHeaderBar } from "@/components/superadmin/PageHeaderBar";
+import { PaginationBar } from "@/components/ui/PaginationBar";
 
 const CARD =
   "rounded-xl border border-gray-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]";
 
 export function PipelinePageClient() {
   const [jobs, setJobs] = useState<readonly PipelineJobItem[]>([]);
+  const [pagination, setPagination] = useState<PaginationMeta | null>(null);
+  const [page, setPage] = useState(1);
   const [dailySeries, setDailySeries] = useState<
     readonly { readonly hour: string; readonly success: number; readonly failed: number }[]
   >([]);
@@ -33,26 +37,36 @@ export function PipelinePageClient() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const loadPipeline = useCallback(async () => {
-    const res = await fetchSuperadminPipeline();
+    const res = await fetchSuperadminPipeline({
+      page,
+      limit: 20,
+      status: statusFilter,
+    });
     if (res.success && res.data) {
       setJobs(res.data.jobs);
+      setPagination(res.data.pagination ?? null);
       setDailySeries(res.data.dailySeries);
     }
-  }, []);
+  }, [page, statusFilter]);
 
   useEffect(() => {
     let active = true;
-    fetchSuperadminPipeline()
+    fetchSuperadminPipeline({
+      page,
+      limit: 20,
+      status: statusFilter,
+    })
       .then((res) => {
         if (!active || !res.success || !res.data) return;
         setJobs(res.data.jobs);
+        setPagination(res.data.pagination ?? null);
         setDailySeries(res.data.dailySeries);
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, []);
+  }, [page, statusFilter]);
 
   const handleRetryJob = async (jobId: string) => {
     const res = await retryPipelineJob(jobId);
@@ -72,10 +86,7 @@ export function PipelinePageClient() {
     }
   };
 
-  const filtered =
-    statusFilter === "Semua"
-      ? jobs
-      : jobs.filter((j) => j.status === statusFilter);
+  const filtered = jobs;
 
   return (
     <div className="flex flex-col">
@@ -158,7 +169,10 @@ export function PipelinePageClient() {
                   <button
                     key={st}
                     type="button"
-                    onClick={() => setStatusFilter(st)}
+                    onClick={() => {
+                      setStatusFilter(st);
+                      setPage(1);
+                    }}
                     className={`rounded-md px-2.5 py-1 text-xs font-bold cursor-pointer ${
                       statusFilter === st
                         ? "bg-[#F26522] text-white"
@@ -248,6 +262,12 @@ export function PipelinePageClient() {
               </table>
             </div>
           )}
+
+          <PaginationBar
+            pagination={pagination}
+            onPageChange={setPage}
+            itemLabel="job pipeline"
+          />
         </div>
       </div>
     </div>

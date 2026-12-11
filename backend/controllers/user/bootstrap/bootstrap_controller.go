@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"log"
 	"net/http"
 
 	"minutly-backend/config"
@@ -31,6 +32,7 @@ func (c *BootstrapController) HandleBootstrap(w http.ResponseWriter, r *http.Req
 
 	data, err := c.repo.LoadBootstrap(claims.WorkspaceID, claims.UserID, claims.ReadOnly, claims.Impersonating)
 	if err != nil {
+		log.Printf("[LoadBootstrap] ws=%s user=%s err=%v", claims.WorkspaceID, claims.UserID, err)
 		views.Fail(w, http.StatusInternalServerError, "Gagal memuat data workspace dari PostgreSQL")
 		return
 	}

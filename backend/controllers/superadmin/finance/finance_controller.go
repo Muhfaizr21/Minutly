@@ -31,14 +31,26 @@ func (c *FinanceController) HandleOverview(w http.ResponseWriter, r *http.Reques
 	if period == "" {
 		period = "Bulanan"
 	}
+	pg := views.ParsePagination(r, 20)
 
-	overview, err := c.repo.GetOverview(period)
+	overview, totalLedger, err := c.repo.GetOverviewPaginated(period, pg.Filter, pg.Search, pg.Limit, pg.Offset)
 	if err != nil {
 		views.Fail(w, http.StatusInternalServerError, "Gagal memuat rekap keuangan dari PostgreSQL")
 		return
 	}
 
-	views.OK(w, "Rekap keuangan berhasil dimuat", saView.PresentFinanceOverview(overview))
+	dto := saView.PresentFinanceOverview(overview)
+	meta := views.BuildPaginationMeta(pg.Page, pg.Limit, totalLedger)
+	dto.LedgerPagination = saView.LedgerPaginationDTO{
+		Page:       meta.Page,
+		Limit:      meta.Limit,
+		TotalItems: meta.TotalItems,
+		TotalPages: meta.TotalPages,
+		HasNext:    meta.HasNext,
+		HasPrev:    meta.HasPrev,
+	}
+
+	views.OK(w, "Rekap keuangan berhasil dimuat", dto)
 }
 
 type createLedgerRequest struct {

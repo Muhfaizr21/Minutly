@@ -40,6 +40,7 @@ import (
 type Dependencies struct {
 	DB     *sql.DB
 	Tokens config.TokenService
+	Cache  config.RuntimeCache
 
 	API      *controllers.APIController
 	Login    *authCtrl.LoginController
@@ -77,28 +78,54 @@ type Dependencies struct {
 	SAAuditLogs    *saAuditCtrl.AuditLogsController
 }
 
-// Register mounts all REST API routes with role isolation guards and CORS middleware.
+// Register mounts all REST API routes with role isolation guards, Redis cache/rate limiter, and CORS middleware.
 func Register(cfg config.AppConfig, deps Dependencies) http.Handler {
 	mux := http.NewServeMux()
+	cache := deps.Cache
+	if cache == nil {
+		cache = config.NewNoopRuntimeCache()
+	}
 
+	if deps.API != nil {
+		deps.API.SetRuntimeInfo(cache, cfg.DatabaseURL)
+	}
+	if deps.SAWorkspaces != nil {
+		deps.SAWorkspaces.SetCache(cache)
+	}
+	if deps.SASysConfig != nil {
+		deps.SASysConfig.SetCache(cache)
+	}
+	if deps.SATeam != nil {
+		deps.SATeam.SetCache(cache)
+	}
+	if deps.UserTeam != nil {
+		deps.UserTeam.SetCache(cache)
+	}
+
+	guardAuth := func(h http.HandlerFunc) http.HandlerFunc {
+		return RateLimitMiddleware(cache, "auth", cfg.RateLimitAuthRPM, h)
+	}
+	guardPublic := func(h http.HandlerFunc) http.HandlerFunc {
+		return RateLimitMiddleware(cache, "public", cfg.RateLimitAPIRPM, h)
+	}
 	guardSA := func(h http.HandlerFunc) http.HandlerFunc {
-		return RequireSuperadmin(deps.DB, deps.Tokens, h)
+		return RateLimitMiddleware(cache, "sa", cfg.RateLimitAPIRPM, RequireSuperadmin(deps.DB, deps.Tokens, cache, h))
 	}
 	guardUser := func(h http.HandlerFunc) http.HandlerFunc {
-		return RequireUserWorkspace(deps.DB, deps.Tokens, h)
+		return RateLimitMiddleware(cache, "user", cfg.RateLimitAPIRPM, RequireUserWorkspace(deps.DB, deps.Tokens, cache, h))
 	}
 
 	// Public & Auth Endpoints
 	mux.HandleFunc("/api/health", deps.API.Health)
-	mux.HandleFunc("/api/workspace/summary", deps.API.WorkspaceSummary)
-	mux.HandleFunc("/api/auth/login", deps.Login.HandleLogin)
-	mux.HandleFunc("/api/auth/register", deps.Register.HandleRegister)
-	mux.HandleFunc("/api/auth/me", deps.Login.HandleMe)
-	mux.HandleFunc("/api/public/share", deps.PubShare.HandleGetPublicShare)
+	mux.HandleFunc("/api/workspace/summary", guardPublic(deps.API.WorkspaceSummary))
+	mux.HandleFunc("/api/auth/login", guardAuth(deps.Login.HandleLogin))
+	mux.HandleFunc("/api/auth/register", guardAuth(deps.Register.HandleRegister))
+	mux.HandleFunc("/api/auth/me", guardPublic(deps.Login.HandleMe))
+	mux.HandleFunc("/api/public/share", guardPublic(deps.PubShare.HandleGetPublicShare))
 
 	// User Workspace Endpoints (Strict Tenant Isolation + Active Workspace Check)
 	mux.HandleFunc("/api/user/bootstrap", guardUser(deps.UserBootstrap.HandleBootstrap))
-	mux.HandleFunc("/api/user/meetings", guardUser(deps.UserMeetings.HandleCreate))
+	mux.HandleFunc("/api/user/meetings", guardUser(deps.UserMeetings.HandleCollection))
 	mux.HandleFunc("/api/user/meetings/retry", guardUser(deps.UserMeetings.HandleRetry))
 	mux.HandleFunc("/api/user/meetings/summary", guardUser(deps.UserMeetings.HandleUpdateSummary))
 	mux.HandleFunc("/api/user/meetings/resummarize", guardUser(deps.UserMeetings.HandleResummarize))
@@ -106,7 +133,7 @@ func Register(cfg config.AppConfig, deps Dependencies) http.Handler {
 	mux.HandleFunc("/api/user/meetings/comments", guardUser(deps.UserMeetings.HandleAddComment))
 	mux.HandleFunc("/api/user/meetings/share", guardUser(deps.UserMeetings.HandleUpdateShare))
 	mux.HandleFunc("/api/user/meetings/sync", guardUser(deps.UserMeetings.HandleSync))
-	mux.HandleFunc("/api/user/todos", guardUser(deps.UserTodos.HandleCreate))
+	mux.HandleFunc("/api/user/todos", guardUser(deps.UserTodos.HandleCollection))
 	mux.HandleFunc("/api/user/todos/status", guardUser(deps.UserTodos.HandleUpdateStatus))
 	mux.HandleFunc("/api/user/todos/bulk-done", guardUser(deps.UserTodos.HandleBulkDone))
 	mux.HandleFunc("/api/user/todos/bulk-assign", guardUser(deps.UserTodos.HandleBulkAssign))

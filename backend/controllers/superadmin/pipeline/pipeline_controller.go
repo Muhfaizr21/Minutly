@@ -24,7 +24,8 @@ func (c *PipelineController) HandleOverview(w http.ResponseWriter, r *http.Reque
 		views.Fail(w, http.StatusMethodNotAllowed, "Method tidak diizinkan")
 		return
 	}
-	data, err := c.repo.GetPipelineOverview()
+	pg := views.ParsePagination(r, 20)
+	data, err := c.repo.GetPipelineOverviewPaginated(pg.Filter, pg.Page, pg.Limit)
 	if err != nil {
 		views.Fail(w, http.StatusInternalServerError, "Gagal memuat antrean pipeline")
 		return

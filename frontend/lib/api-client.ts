@@ -27,6 +27,20 @@ export interface ApiEnvelope<T> {
   readonly error?: string;
 }
 
+export interface PaginationMeta {
+  readonly page: number;
+  readonly limit: number;
+  readonly totalItems: number;
+  readonly totalPages: number;
+  readonly hasNext: boolean;
+  readonly hasPrev: boolean;
+}
+
+export interface PaginatedResponse<T> {
+  readonly items: readonly T[];
+  readonly pagination: PaginationMeta;
+}
+
 export interface BackendHealthData {
   readonly databaseStatus: string;
   readonly plansCount: number;
@@ -180,13 +194,25 @@ export async function registerWithBackend(payload: {
   });
 }
 
-export async function fetchSuperadminWorkspaces(): Promise<
-  ApiEnvelope<readonly TenantWorkspace[]>
-> {
-  return requestJson<readonly TenantWorkspace[]>("/api/superadmin/workspaces", {
-    method: "GET",
-    cache: "no-store",
-  });
+export async function fetchSuperadminWorkspaces(params?: {
+  readonly page?: number;
+  readonly limit?: number;
+  readonly q?: string;
+  readonly plan?: string;
+}): Promise<ApiEnvelope<PaginatedResponse<TenantWorkspace>>> {
+  const qs = new URLSearchParams();
+  if (params?.page) qs.set("page", String(params.page));
+  if (params?.limit) qs.set("limit", String(params.limit));
+  if (params?.q?.trim()) qs.set("q", params.q.trim());
+  if (params?.plan && params.plan !== "Semua") qs.set("plan", params.plan);
+  const query = qs.toString();
+  return requestJson<PaginatedResponse<TenantWorkspace>>(
+    `/api/superadmin/workspaces${query ? `?${query}` : ""}`,
+    {
+      method: "GET",
+      cache: "no-store",
+    },
+  );
 }
 
 export async function adjustWorkspaceQuota(
@@ -279,6 +305,7 @@ export interface SuperadminFinanceOverview {
   readonly expenseAllocations: readonly ExpenseAllocationMetric[];
   readonly marginDrivers: readonly MarginDriverMetric[];
   readonly ledger: readonly SuperadminFinanceLedgerItem[];
+  readonly ledgerPagination?: PaginationMeta;
   readonly totalRevenueIdr: number;
   readonly totalExpenseIdr: number;
   readonly totalNetIdr: number;
@@ -289,8 +316,18 @@ export interface SuperadminFinanceOverview {
 
 export async function fetchSuperadminFinanceOverview(
   period: FinancePeriodKey,
+  params?: {
+    readonly page?: number;
+    readonly limit?: number;
+    readonly type?: string;
+    readonly q?: string;
+  },
 ): Promise<ApiEnvelope<SuperadminFinanceOverview>> {
   const qs = new URLSearchParams({ period });
+  if (params?.page) qs.set("page", String(params.page));
+  if (params?.limit) qs.set("limit", String(params.limit));
+  if (params?.type && params.type !== "Semua") qs.set("type", params.type);
+  if (params?.q?.trim()) qs.set("q", params.q.trim());
   return requestJson<SuperadminFinanceOverview>(
     `/api/superadmin/finance?${qs.toString()}`,
     {

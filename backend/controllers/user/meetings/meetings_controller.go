@@ -3,6 +3,7 @@ package meetings
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 
@@ -18,6 +19,47 @@ type MeetingsController struct {
 
 func NewMeetingsController(repo *userModel.PostgresUserModel) *MeetingsController {
 	return &MeetingsController{repo: repo}
+}
+
+func (c *MeetingsController) HandleCollection(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		c.HandleList(w, r)
+	case http.MethodPost:
+		c.HandleCreate(w, r)
+	default:
+		views.Fail(w, http.StatusMethodNotAllowed, "Method tidak diizinkan")
+	}
+}
+
+func (c *MeetingsController) HandleList(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		views.Fail(w, http.StatusMethodNotAllowed, "Method tidak diizinkan")
+		return
+	}
+	claims, _ := config.ClaimsFromContext(r.Context())
+	pg := views.ParsePagination(r, 20)
+	folder := strings.TrimSpace(r.URL.Query().Get("folder"))
+
+	items, total, err := c.repo.ListMeetingsPaginated(
+		claims.WorkspaceID,
+		pg.Limit,
+		pg.Offset,
+		pg.Search,
+		folder,
+		pg.Filter,
+		pg.Extra,
+	)
+	if err != nil {
+		log.Printf("[ListMeetingsPaginated] ws=%s err=%v", claims.WorkspaceID, err)
+		views.Fail(w, http.StatusInternalServerError, "Gagal memuat daftar rapat terpaginasi")
+		return
+	}
+
+	views.OK(w, "Daftar rapat dimuat", views.PaginatedResult[userModel.MeetingDTO]{
+		Items:      items,
+		Pagination: views.BuildPaginationMeta(pg.Page, pg.Limit, total),
+	})
 }
 
 func (c *MeetingsController) HandleCreate(w http.ResponseWriter, r *http.Request) {

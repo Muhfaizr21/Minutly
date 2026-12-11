@@ -1,4 +1,8 @@
-import { requestJson, type ApiEnvelope } from "@/lib/api-client";
+import {
+  requestJson,
+  type ApiEnvelope,
+  type PaginationMeta,
+} from "@/lib/api-client";
 import type {
   AiCostRow,
   AuditLogEntry,
@@ -100,15 +104,28 @@ export interface PipelineOverviewData {
     readonly failed: number;
   }[];
   readonly jobs: readonly PipelineJobItem[];
+  readonly pagination?: PaginationMeta;
 }
 
-export async function fetchSuperadminPipeline(): Promise<
-  ApiEnvelope<PipelineOverviewData>
-> {
-  return requestJson<PipelineOverviewData>("/api/superadmin/pipeline", {
-    method: "GET",
-    cache: "no-store",
-  });
+export async function fetchSuperadminPipeline(params?: {
+  readonly page?: number;
+  readonly limit?: number;
+  readonly status?: string;
+}): Promise<ApiEnvelope<PipelineOverviewData>> {
+  const qs = new URLSearchParams();
+  if (params?.page) qs.set("page", String(params.page));
+  if (params?.limit) qs.set("limit", String(params.limit));
+  if (params?.status && params.status !== "Semua") {
+    qs.set("status", params.status);
+  }
+  const query = qs.toString();
+  return requestJson<PipelineOverviewData>(
+    `/api/superadmin/pipeline${query ? `?${query}` : ""}`,
+    {
+      method: "GET",
+      cache: "no-store",
+    },
+  );
 }
 
 export async function retryPipelineJob(
@@ -473,13 +490,26 @@ export interface AuditLogsOverviewData {
     readonly critical: number;
   }[];
   readonly logs: readonly AuditLogEntry[];
+  readonly pagination?: PaginationMeta;
 }
 
-export async function fetchSuperadminAuditLogs(): Promise<
-  ApiEnvelope<AuditLogsOverviewData>
-> {
-  return requestJson<AuditLogsOverviewData>("/api/superadmin/audit-logs", {
-    method: "GET",
-    cache: "no-store",
-  });
+export async function fetchSuperadminAuditLogs(params?: {
+  readonly page?: number;
+  readonly limit?: number;
+  readonly severity?: string;
+}): Promise<ApiEnvelope<AuditLogsOverviewData>> {
+  const qs = new URLSearchParams();
+  if (params?.page) qs.set("page", String(params.page));
+  if (params?.limit) qs.set("limit", String(params.limit));
+  if (params?.severity && params.severity !== "Semua") {
+    qs.set("severity", params.severity);
+  }
+  const query = qs.toString();
+  return requestJson<AuditLogsOverviewData>(
+    `/api/superadmin/audit-logs${query ? `?${query}` : ""}`,
+    {
+      method: "GET",
+      cache: "no-store",
+    },
+  );
 }

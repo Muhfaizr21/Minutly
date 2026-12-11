@@ -16,11 +16,18 @@ import (
 
 // TeamController manages workspace member invitations, role changes, and deactivation.
 type TeamController struct {
-	repo *userModel.PostgresUserModel
+	repo  *userModel.PostgresUserModel
+	cache config.RuntimeCache
 }
 
 func NewTeamController(repo *userModel.PostgresUserModel) *TeamController {
-	return &TeamController{repo: repo}
+	return &TeamController{repo: repo, cache: config.NewNoopRuntimeCache()}
+}
+
+func (c *TeamController) SetCache(cache config.RuntimeCache) {
+	if cache != nil {
+		c.cache = cache
+	}
 }
 
 func (c *TeamController) HandleInvite(w http.ResponseWriter, r *http.Request) {
@@ -120,5 +127,6 @@ func (c *TeamController) HandleRemove(w http.ResponseWriter, r *http.Request) {
 		views.Fail(w, http.StatusInternalServerError, "Gagal menonaktifkan anggota")
 		return
 	}
+	c.cache.InvalidateUser(r.Context(), req.MemberID)
 	views.OK(w, "Anggota dihapus dari workspace", nil)
 }

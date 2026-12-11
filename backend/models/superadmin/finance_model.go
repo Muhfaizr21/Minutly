@@ -70,6 +70,7 @@ type CreateLedgerInput struct {
 // FinanceRepository defines persistence operations for Superadmin financial recap (DIP).
 type FinanceRepository interface {
 	GetOverview(period string) (FinanceOverviewRecord, error)
+	GetOverviewPaginated(period, entryTypeFilter, search string, limit, offset int) (FinanceOverviewRecord, int, error)
 	CreateEntry(input CreateLedgerInput) (FinancialLedgerRecord, error)
 	VerifyEntry(entryID string) error
 }
@@ -83,6 +84,17 @@ func NewPostgresFinanceModel(db *sql.DB) *PostgresFinanceModel {
 }
 
 func (m *PostgresFinanceModel) GetOverview(period string) (FinanceOverviewRecord, error) {
+	overview, _, err := m.GetOverviewPaginated(period, "", "", 50, 0)
+	return overview, err
+}
+
+func (m *PostgresFinanceModel) GetOverviewPaginated(period, entryTypeFilter, search string, limit, offset int) (FinanceOverviewRecord, int, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	if offset < 0 {
+		offset = 0
+	}
 	overview := FinanceOverviewRecord{Period: period}
 
 	bucketExpr, labelExpr := resolvePeriodBucket(period)
@@ -99,14 +111,14 @@ func (m *PostgresFinanceModel) GetOverview(period string) (FinanceOverviewRecord
 	`
 	rows, err := m.db.Query(cashflowQuery)
 	if err != nil {
-		return overview, err
+		return overview, 0, err
 	}
 	defer rows.Close()
 
 	for rows.Next() {
 		var pt CashflowPointRecord
 		if scanErr := rows.Scan(&pt.Label, &pt.PendapatanJuta, &pt.PengeluaranJuta, &pt.PajakJuta); scanErr != nil {
-			return overview, scanErr
+			return overview, 0, scanErr
 		}
 		overview.CashflowSeries = append(overview.CashflowSeries, pt)
 	}
@@ -122,14 +134,14 @@ func (m *PostgresFinanceModel) GetOverview(period string) (FinanceOverviewRecord
 		ORDER BY SUM(gross_amount_idr) DESC
 	`)
 	if err != nil {
-		return overview, err
+		return overview, 0, err
 	}
 	defer contribRows.Close()
 
 	for contribRows.Next() {
 		var rec CategoryAggregateRecord
 		if scanErr := contribRows.Scan(&rec.Category, &rec.TotalJuta, &rec.Transactions); scanErr != nil {
-			return overview, scanErr
+			return overview, 0, scanErr
 		}
 		overview.Contributors = append(overview.Contributors, rec)
 	}
@@ -145,14 +157,14 @@ func (m *PostgresFinanceModel) GetOverview(period string) (FinanceOverviewRecord
 		ORDER BY SUM(gross_amount_idr) DESC
 	`)
 	if err != nil {
-		return overview, err
+		return overview, 0, err
 	}
 	defer channelRows.Close()
 
 	for channelRows.Next() {
 		var ch ChannelAggregateRecord
 		if scanErr := channelRows.Scan(&ch.Channel, &ch.VolumeJuta, &ch.Transactions); scanErr != nil {
-			return overview, scanErr
+			return overview, 0, scanErr
 		}
 		overview.PaymentChannels = append(overview.PaymentChannels, ch)
 	}
@@ -168,14 +180,14 @@ func (m *PostgresFinanceModel) GetOverview(period string) (FinanceOverviewRecord
 		ORDER BY SUM(net_amount_idr) DESC
 	`)
 	if err != nil {
-		return overview, err
+		return overview, 0, err
 	}
 	defer expRows.Close()
 
 	for expRows.Next() {
 		var ex CategoryAggregateRecord
 		if scanErr := expRows.Scan(&ex.Category, &ex.TotalJuta, &ex.Transactions); scanErr != nil {
-			return overview, scanErr
+			return overview, 0, scanErr
 		}
 		overview.Expenses = append(overview.Expenses, ex)
 	}
@@ -189,6 +201,28 @@ func (m *PostgresFinanceModel) GetOverview(period string) (FinanceOverviewRecord
 		FROM financial_ledger
 	`).Scan(&overview.TotalRevenueIDR, &overview.TotalExpenseIDR, &overview.TotalTaxIDR, &overview.PendingTotalIDR)
 	overview.PendingTotalJuta = float64(overview.PendingTotalIDR) / 1000000.0
+
+	dbType := ""
+	switch strings.ToLower(strings.TrimSpace(entryTypeFilter)) {
+	case "pemasukan", "income":
+		dbType = "income"
+	case "pengeluaran", "expense":
+		dbType = "expense"
+	case "refund":
+		dbType = "refund"
+	}
+	cleanQ := strings.TrimSpace(search)
+
+	var totalLedger int
+	if err := m.db.QueryRow(`
+		SELECT COUNT(*)
+		FROM financial_ledger fl
+		LEFT JOIN workspaces w ON w.id = fl.workspace_id
+		WHERE ($1 = '' OR fl.entry_type = $1)
+		  AND ($2 = '' OR fl.category ILIKE '%' || $2 || '%' OR fl.counterparty_name ILIKE '%' || $2 || '%' OR COALESCE(w.name, '') ILIKE '%' || $2 || '%')
+	`, dbType, cleanQ).Scan(&totalLedger); err != nil {
+		return overview, 0, err
+	}
 
 	ledgerRows, err := m.db.Query(`
 		SELECT
@@ -208,11 +242,13 @@ func (m *PostgresFinanceModel) GetOverview(period string) (FinanceOverviewRecord
 			fl.notes
 		FROM financial_ledger fl
 		LEFT JOIN workspaces w ON w.id = fl.workspace_id
+		WHERE ($1 = '' OR fl.entry_type = $1)
+		  AND ($2 = '' OR fl.category ILIKE '%' || $2 || '%' OR fl.counterparty_name ILIKE '%' || $2 || '%' OR COALESCE(w.name, '') ILIKE '%' || $2 || '%')
 		ORDER BY fl.recorded_at DESC
-		LIMIT 50
-	`)
+		LIMIT $3 OFFSET $4
+	`, dbType, cleanQ, limit, offset)
 	if err != nil {
-		return overview, err
+		return overview, 0, err
 	}
 	defer ledgerRows.Close()
 
@@ -231,12 +267,12 @@ func (m *PostgresFinanceModel) GetOverview(period string) (FinanceOverviewRecord
 			&row.RecordedAt,
 			&row.Notes,
 		); scanErr != nil {
-			return overview, scanErr
+			return overview, 0, scanErr
 		}
 		overview.Ledger = append(overview.Ledger, row)
 	}
 
-	return overview, nil
+	return overview, totalLedger, nil
 }
 
 func (m *PostgresFinanceModel) CreateEntry(input CreateLedgerInput) (FinancialLedgerRecord, error) {

@@ -20,6 +20,46 @@ func NewTodosController(repo *userModel.PostgresUserModel) *TodosController {
 	return &TodosController{repo: repo}
 }
 
+func (c *TodosController) HandleCollection(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		c.HandleList(w, r)
+	case http.MethodPost:
+		c.HandleCreate(w, r)
+	default:
+		views.Fail(w, http.StatusMethodNotAllowed, "Method tidak diizinkan")
+	}
+}
+
+func (c *TodosController) HandleList(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		views.Fail(w, http.StatusMethodNotAllowed, "Method tidak diizinkan")
+		return
+	}
+	claims, _ := config.ClaimsFromContext(r.Context())
+	pg := views.ParsePagination(r, 20)
+	priority := strings.TrimSpace(r.URL.Query().Get("priority"))
+
+	items, total, err := c.repo.ListTodosPaginated(
+		claims.WorkspaceID,
+		claims.UserID,
+		pg.Limit,
+		pg.Offset,
+		pg.Search,
+		pg.Filter,
+		priority,
+	)
+	if err != nil {
+		views.Fail(w, http.StatusInternalServerError, "Gagal memuat daftar Action Items terpaginasi")
+		return
+	}
+
+	views.OK(w, "Daftar Action Items dimuat", views.PaginatedResult[userModel.TodoDTO]{
+		Items:      items,
+		Pagination: views.BuildPaginationMeta(pg.Page, pg.Limit, total),
+	})
+}
+
 func (c *TodosController) HandleCreate(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		views.Fail(w, http.StatusMethodNotAllowed, "Method tidak diizinkan")

@@ -110,9 +110,40 @@ type PipelineDailyPointDTO struct {
 	Failed  int    `json:"failed"`
 }
 
+type PageMetaDTO struct {
+	Page       int  `json:"page"`
+	Limit      int  `json:"limit"`
+	TotalItems int  `json:"totalItems"`
+	TotalPages int  `json:"totalPages"`
+	HasNext    bool `json:"hasNext"`
+	HasPrev    bool `json:"hasPrev"`
+}
+
+func buildPageMeta(page, limit, total int) PageMetaDTO {
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 {
+		limit = 20
+	}
+	totalPages := 1
+	if total > 0 {
+		totalPages = (total + limit - 1) / limit
+	}
+	return PageMetaDTO{
+		Page:       page,
+		Limit:      limit,
+		TotalItems: total,
+		TotalPages: totalPages,
+		HasNext:    page < totalPages,
+		HasPrev:    page > 1,
+	}
+}
+
 type PipelineOverviewDTO struct {
 	DailySeries []PipelineDailyPointDTO `json:"dailySeries"`
 	Jobs        []PipelineJobDTO        `json:"jobs"`
+	Pagination  PageMetaDTO             `json:"pagination"`
 }
 
 type AiCostRowDTO struct {
@@ -308,8 +339,9 @@ type AuditSeverityDayDTO struct {
 }
 
 type AuditLogsOverviewDTO struct {
-	Series []AuditSeverityDayDTO `json:"series"`
-	Logs   []AuditLogDTO         `json:"logs"`
+	Series     []AuditSeverityDayDTO `json:"series"`
+	Logs       []AuditLogDTO         `json:"logs"`
+	Pagination PageMetaDTO           `json:"pagination"`
 }
 
 func wibLocation() *time.Location {

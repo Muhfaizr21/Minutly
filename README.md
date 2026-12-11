@@ -26,9 +26,12 @@
 | Komponen | Teknologi | Peran |
 | :--- | :--- | :--- |
 | **Frontend** | Next.js (App Router, TypeScript, Tailwind CSS) | Antarmuka User & Superadmin, Audio Player, Editor Notulen, Kanban To-Do |
-| **Backend API** | Golang (Arsitektur MVC) | Auth JWT, RBAC, Validasi Kuota, Presigned URL, & Webhook Gateway |
+| **Backend API** | Golang (Arsitektur MVC) | Auth JWT, RBAC, Validasi Kuota, Server-Side Pagination, & Middleware Guard |
+| **Cache & Rate Limit** | Redis (`go-redis/v9`) | Cache status user/workspace/setting di middleware & distributed rate limiter |
+| **DB Pooler** | PgBouncer (`transaction` mode) | Connection pooling skala tinggi (`localhost:6432` -> PostgreSQL `5432`) |
+| **Database** | PostgreSQL | Penyimpanan relasional multi-tenant & *job logs* terindeks |
+| **Load Testing** | Grafana k6 | Uji beban multi-VU & validasi *rate limiting* (`loadtest/`) |
 | **Workflow Engine** | n8n | Orkestrasi asinkron STT + Diarization, LLM Extraction, Distribusi & Cron Reminder |
-| **Database** | PostgreSQL | Penyimpanan relasional multi-tenant & *job logs* |
 | **Object Storage** | S3 / Cloudflare R2 | Penyimpanan file rekaman audio/video |
 
 ---
@@ -55,12 +58,26 @@ Minutly/
 
 - [Product Requirements Document (PRD)](docs/PRD.md) — Spesifikasi lengkap fitur User, modul To-Do, Superadmin, dan roadmap rilis.
 - [System Architecture](docs/ARCHITECTURE.md) — Diagram alur sistem, skema database PostgreSQL, dan spesifikasi 4 workflow n8n.
+- [Indexing Audit & Infrastructure Scaling](docs/INDEXING_AUDIT.md) — Audit indeks PostgreSQL, PgBouncer, Redis cache & rate limiter, server-side pagination, dan skenario load test `k6`.
 
 ---
 
 ## Memulai Pengembangan (Development)
 
-### 1. Menjalankan Frontend (Next.js)
+### 1. Menjalankan Redis & PgBouncer (Docker Compose)
+```bash
+docker compose up -d
+```
+Redis aktif di `localhost:6379` dan PgBouncer (*transaction pool mode*) aktif di `localhost:6432`.
+
+### 2. Menjalankan Backend API (Golang MVC)
+```bash
+cd backend
+go run .
+```
+Backend API berjalan di `http://localhost:8080`.
+
+### 3. Menjalankan Frontend (Next.js)
 ```bash
 cd frontend
 npm install
@@ -68,14 +85,11 @@ npm run dev
 ```
 Aplikasi frontend berjalan di `http://localhost:3000`.
 
-### 2. Menjalankan n8n (Lokal)
+### 4. Menjalankan Load Test (k6)
 ```bash
-n8n start
+docker run --rm -i --add-host=host.docker.internal:host-gateway grafana/k6:latest run - < loadtest/smoke-and-scale.js
+docker run --rm -i --add-host=host.docker.internal:host-gateway grafana/k6:latest run - < loadtest/rate-limit-test.js
 ```
-Dashboard n8n dapat diakses di `http://localhost:5678`.
-
-### 3. Backend (Golang MVC)
-Struktur folder MVC di `backend/` telah disiapkan untuk pengembangan modul API, koneksi PostgreSQL, dan integrasi webhook n8n.
 
 ---
 

@@ -20,7 +20,8 @@ func (c *AuditLogsController) HandleOverview(w http.ResponseWriter, r *http.Requ
 		views.Fail(w, http.StatusMethodNotAllowed, "Method tidak diizinkan")
 		return
 	}
-	data, err := c.repo.GetAuditLogsOverview()
+	pg := views.ParsePagination(r, 20)
+	data, err := c.repo.GetAuditLogsOverviewPaginated(pg.Filter, pg.Page, pg.Limit)
 	if err != nil {
 		views.Fail(w, http.StatusInternalServerError, "Gagal memuat log audit dari PostgreSQL")
 		return

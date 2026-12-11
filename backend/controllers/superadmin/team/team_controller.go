@@ -14,11 +14,18 @@ import (
 )
 
 type TeamController struct {
-	repo *saModel.PostgresOpsModel
+	repo  *saModel.PostgresOpsModel
+	cache config.RuntimeCache
 }
 
 func NewTeamController(repo *saModel.PostgresOpsModel) *TeamController {
-	return &TeamController{repo: repo}
+	return &TeamController{repo: repo, cache: config.NewNoopRuntimeCache()}
+}
+
+func (c *TeamController) SetCache(cache config.RuntimeCache) {
+	if cache != nil {
+		c.cache = cache
+	}
 }
 
 func (c *TeamController) HandleList(w http.ResponseWriter, r *http.Request) {
@@ -88,5 +95,6 @@ func (c *TeamController) HandleToggleStatus(w http.ResponseWriter, r *http.Reque
 		views.Fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	c.cache.InvalidateUser(r.Context(), req.UserID)
 	views.OK(w, "Status operator internal diperbarui", nil)
 }

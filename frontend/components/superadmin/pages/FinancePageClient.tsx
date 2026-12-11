@@ -34,6 +34,7 @@ import {
   createFinanceEntry,
   fetchSuperadminFinanceOverview,
   verifyFinanceEntry,
+  type PaginationMeta,
   type SuperadminFinanceLedgerItem,
 } from "@/lib/api-client";
 import { exportRowsToCsv } from "@/lib/csv-export";
@@ -48,6 +49,7 @@ import type {
 } from "@/types/superadmin";
 import { PageHeaderBar } from "@/components/superadmin/PageHeaderBar";
 import { AdminModal } from "@/components/superadmin/AdminModal";
+import { PaginationBar } from "@/components/ui/PaginationBar";
 
 const CARD =
   "rounded-xl border border-gray-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]";
@@ -88,6 +90,9 @@ export function FinancePageClient() {
   const [ledger, setLedger] = useState<readonly SuperadminFinanceLedgerItem[]>(
     [],
   );
+  const [ledgerPagination, setLedgerPagination] =
+    useState<PaginationMeta | null>(null);
+  const [ledgerPage, setLedgerPage] = useState(1);
   const [totalRevenueIdr, setTotalRevenueIdr] = useState(0);
   const [totalExpenseIdr, setTotalExpenseIdr] = useState(0);
   const [totalNetIdr, setTotalNetIdr] = useState(0);
@@ -112,37 +117,56 @@ export function FinancePageClient() {
   const [notes, setNotes] = useState("");
   const [modalError, setModalError] = useState("");
 
-  const refreshFinance = useCallback(async (targetPeriod: FinancePeriodKey) => {
-    setApiError(null);
-    try {
-      const res = await fetchSuperadminFinanceOverview(targetPeriod);
-      if (!res.success || !res.data) {
-        setApiError(res.error ?? "Gagal memuat rekap keuangan dari server.");
-        return;
+  const refreshFinance = useCallback(
+    async (
+      targetPeriod: FinancePeriodKey,
+      targetPage = ledgerPage,
+      targetType = typeFilter,
+      targetQuery = searchQuery,
+    ) => {
+      setApiError(null);
+      try {
+        const res = await fetchSuperadminFinanceOverview(targetPeriod, {
+          page: targetPage,
+          limit: 20,
+          type: targetType,
+          q: targetQuery,
+        });
+        if (!res.success || !res.data) {
+          setApiError(res.error ?? "Gagal memuat rekap keuangan dari server.");
+          return;
+        }
+        setCashflowSeries(res.data.cashflowSeries);
+        setContributors(res.data.contributors);
+        setPaymentChannels(res.data.paymentChannels);
+        setExpenseAllocations(res.data.expenseAllocations);
+        setMarginDrivers(res.data.marginDrivers);
+        setLedger(res.data.ledger);
+        setLedgerPagination(res.data.ledgerPagination ?? null);
+        setTotalRevenueIdr(res.data.totalRevenueIdr);
+        setTotalExpenseIdr(res.data.totalExpenseIdr);
+        setTotalNetIdr(res.data.totalNetIdr);
+        setTotalTaxIdr(res.data.totalTaxIdr);
+        setPendingTotalIdr(res.data.pendingTotalIdr);
+      } catch {
+        setApiError(
+          "Tidak dapat terhubung ke backend Golang (http://localhost:8080).",
+        );
+      } finally {
+        setLoading(false);
       }
-      setCashflowSeries(res.data.cashflowSeries);
-      setContributors(res.data.contributors);
-      setPaymentChannels(res.data.paymentChannels);
-      setExpenseAllocations(res.data.expenseAllocations);
-      setMarginDrivers(res.data.marginDrivers);
-      setLedger(res.data.ledger);
-      setTotalRevenueIdr(res.data.totalRevenueIdr);
-      setTotalExpenseIdr(res.data.totalExpenseIdr);
-      setTotalNetIdr(res.data.totalNetIdr);
-      setTotalTaxIdr(res.data.totalTaxIdr);
-      setPendingTotalIdr(res.data.pendingTotalIdr);
-    } catch {
-      setApiError(
-        "Tidak dapat terhubung ke backend Golang (http://localhost:8080).",
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    [ledgerPage, typeFilter, searchQuery],
+  );
 
   useEffect(() => {
     let active = true;
-    fetchSuperadminFinanceOverview(period)
+    fetchSuperadminFinanceOverview(period, {
+      page: ledgerPage,
+      limit: 20,
+      type: typeFilter,
+      q: searchQuery,
+    })
       .then((res) => {
         if (!active) return;
         if (!res.success || !res.data) {
@@ -155,6 +179,7 @@ export function FinancePageClient() {
         setExpenseAllocations(res.data.expenseAllocations);
         setMarginDrivers(res.data.marginDrivers);
         setLedger(res.data.ledger);
+        setLedgerPagination(res.data.ledgerPagination ?? null);
         setTotalRevenueIdr(res.data.totalRevenueIdr);
         setTotalExpenseIdr(res.data.totalExpenseIdr);
         setTotalNetIdr(res.data.totalNetIdr);
@@ -175,7 +200,7 @@ export function FinancePageClient() {
     return () => {
       active = false;
     };
-  }, [period]);
+  }, [period, ledgerPage, typeFilter, searchQuery]);
 
   const marginPct =
     totalRevenueIdr > 0
@@ -804,7 +829,10 @@ export function FinancePageClient() {
                 <input
                   type="text"
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setLedgerPage(1);
+                  }}
                   placeholder="Cari jurnal, tenant, vendor..."
                   className="h-8 w-full rounded-lg border border-gray-200 pl-8 pr-2.5 text-xs focus:border-[#F26522] focus:outline-none"
                 />
@@ -817,7 +845,10 @@ export function FinancePageClient() {
                   <button
                     key={t}
                     type="button"
-                    onClick={() => setTypeFilter(t)}
+                    onClick={() => {
+                      setTypeFilter(t);
+                      setLedgerPage(1);
+                    }}
                     className={`rounded-md px-2 py-1 text-[11px] font-bold cursor-pointer ${
                       typeFilter === t
                         ? "bg-[#F26522] text-white"
@@ -940,6 +971,12 @@ export function FinancePageClient() {
               </tbody>
             </table>
           </div>
+
+          <PaginationBar
+            pagination={ledgerPagination}
+            onPageChange={setLedgerPage}
+            itemLabel="jurnal"
+          />
         </div>
       </div>
 

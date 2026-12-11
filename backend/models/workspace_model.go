@@ -6,11 +6,13 @@ import (
 )
 
 type HealthStats struct {
-	DatabaseStatus string `json:"databaseStatus"`
-	PlansCount     int    `json:"plansCount"`
-	Workspaces     int    `json:"workspacesCount"`
-	UsersCount     int    `json:"usersCount"`
-	ServerTime     string `json:"serverTime"`
+	DatabaseStatus   string `json:"databaseStatus"`
+	RedisStatus      string `json:"redisStatus"`
+	DatabasePoolMode string `json:"databasePoolMode"`
+	PlansCount       int    `json:"plansCount"`
+	Workspaces       int    `json:"workspacesCount"`
+	UsersCount       int    `json:"usersCount"`
+	ServerTime       string `json:"serverTime"`
 }
 
 type PlanSummary struct {

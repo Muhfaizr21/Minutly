@@ -84,11 +84,16 @@ func TestSecurityIsolationAndFullDatabaseSync(t *testing.T) {
 	}
 
 	cfg := config.AppConfig{
-		AppPort:        "8080",
-		DatabaseURL:    dbURL,
-		FrontendOrigin: "http://localhost:3000",
-		JWTSecret:      "minutly-test-secret",
+		AppPort:          "8080",
+		DatabaseURL:      dbURL,
+		RedisURL:         "redis://localhost:6379/0",
+		RateLimitAuthRPM: 50,
+		RateLimitAPIRPM:  500,
+		FrontendOrigin:   "http://localhost:3000",
+		JWTSecret:        "minutly-test-secret",
 	}
+	cache := config.ConnectRedis(cfg.RedisURL)
+	t.Cleanup(func() { _ = cache.Close() })
 	tokens := config.NewHMACTokenService(cfg.JWTSecret)
 	workspaceModel := models.NewWorkspaceModel(db)
 	authRepo := authModel.NewPostgresAuthModel(db)
@@ -101,6 +106,7 @@ func TestSecurityIsolationAndFullDatabaseSync(t *testing.T) {
 	handler := routes.Register(cfg, routes.Dependencies{
 		DB:               db,
 		Tokens:           tokens,
+		Cache:            cache,
 		API:              controllers.NewAPIController(workspaceModel),
 		Login:            authCtrl.NewLoginController(authRepo, tokens),
 		Register:         authCtrl.NewRegisterController(authRepo, tokens),
@@ -305,5 +311,63 @@ func TestSecurityIsolationAndFullDatabaseSync(t *testing.T) {
 	}
 	if code, _ := doRequest(t, handler, http.MethodGet, "/api/user/bootstrap", userToken, nil); code != http.StatusOK {
 		t.Fatalf("expected restored workspace bootstrap 200, got %d", code)
+	}
+
+	// 6. Verify Server-Side Pagination Endpoints
+	if code, wsPage := doRequest(t, handler, http.MethodGet, "/api/superadmin/workspaces?page=1&limit=10", saToken, nil); code != http.StatusOK {
+		t.Fatalf("expected paginated superadmin workspaces 200, got %d", code)
+	} else {
+		wsData := wsPage["data"].(map[string]interface{})
+		if _, hasItems := wsData["items"]; !hasItems {
+			t.Fatalf("expected items field in paginated workspaces")
+		}
+		if _, hasPg := wsData["pagination"]; !hasPg {
+			t.Fatalf("expected pagination field in paginated workspaces")
+		}
+	}
+
+	if code, mtPage := doRequest(t, handler, http.MethodGet, "/api/user/meetings?page=1&limit=5", userToken, nil); code != http.StatusOK {
+		t.Fatalf("expected paginated user meetings 200, got %d", code)
+	} else {
+		mtData := mtPage["data"].(map[string]interface{})
+		if _, hasPg := mtData["pagination"]; !hasPg {
+			t.Fatalf("expected pagination metadata on /api/user/meetings")
+		}
+	}
+
+	if code, tdPage := doRequest(t, handler, http.MethodGet, "/api/user/todos?page=1&limit=5", userToken, nil); code != http.StatusOK {
+		t.Fatalf("expected paginated user todos 200, got %d", code)
+	} else {
+		tdData := tdPage["data"].(map[string]interface{})
+		if _, hasPg := tdData["pagination"]; !hasPg {
+			t.Fatalf("expected pagination metadata on /api/user/todos")
+		}
+	}
+
+	// 7. Verify Redis Rate Limiter (429 Too Many Requests when limit exceeded)
+	strictCfg := cfg
+	strictCfg.RateLimitAuthRPM = 2
+	strictHandler := routes.Register(strictCfg, routes.Dependencies{
+		DB:       db,
+		Tokens:   tokens,
+		Cache:    cache,
+		API:      controllers.NewAPIController(workspaceModel),
+		Login:    authCtrl.NewLoginController(authRepo, tokens),
+		Register: authCtrl.NewRegisterController(authRepo, tokens),
+		PubShare: pubShareCtrl.NewShareController(userRepo),
+	})
+	burstReq := func() int {
+		var buf bytes.Buffer
+		_ = json.NewEncoder(&buf).Encode(map[string]string{"email": "nadia@arkana.id", "password": "wrong"})
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/login", &buf)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Forwarded-For", "10.99.99.77")
+		rec := httptest.NewRecorder()
+		strictHandler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	_, _ = burstReq(), burstReq()
+	if code := burstReq(); code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 Too Many Requests after auth burst, got %d", code)
 	}
 }

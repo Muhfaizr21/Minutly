@@ -63,6 +63,15 @@ type LedgerEntryDTO struct {
 	Notes             string `json:"notes"`
 }
 
+type LedgerPaginationDTO struct {
+	Page       int  `json:"page"`
+	Limit      int  `json:"limit"`
+	TotalItems int  `json:"totalItems"`
+	TotalPages int  `json:"totalPages"`
+	HasNext    bool `json:"hasNext"`
+	HasPrev    bool `json:"hasPrev"`
+}
+
 type FinanceOverviewDTO struct {
 	Period             string                  `json:"period"`
 	CashflowSeries     []CashflowPointDTO      `json:"cashflowSeries"`
@@ -71,6 +80,7 @@ type FinanceOverviewDTO struct {
 	ExpenseAllocations []ExpenseAllocationDTO  `json:"expenseAllocations"`
 	MarginDrivers      []MarginDriverDTO       `json:"marginDrivers"`
 	Ledger             []LedgerEntryDTO        `json:"ledger"`
+	LedgerPagination   LedgerPaginationDTO     `json:"ledgerPagination"`
 	TotalRevenueIDR    int64                   `json:"totalRevenueIdr"`
 	TotalExpenseIDR    int64                   `json:"totalExpenseIdr"`
 	TotalNetIDR        int64                   `json:"totalNetIdr"`

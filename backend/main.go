@@ -44,7 +44,7 @@ import (
 func main() {
 	cfg := config.Load()
 
-	db, err := config.ConnectPostgres(cfg.DatabaseURL)
+	db, err := config.ConnectPostgres(cfg.DatabaseURL, cfg.DBMaxOpenConns, cfg.DBMaxIdleConns)
 	if err != nil {
 		log.Fatalf("Gagal terhubung ke PostgreSQL: %v", err)
 	}
@@ -53,6 +53,11 @@ func main() {
 	if err := config.EnsureDefaultAccounts(db); err != nil {
 		log.Fatalf("Gagal menyiapkan migrasi & seed akun default: %v", err)
 	}
+
+	cache := config.ConnectRedis(cfg.RedisURL)
+	defer func() {
+		_ = cache.Close()
+	}()
 
 	tokenService := config.NewHMACTokenService(cfg.JWTSecret)
 	workspaceModel := models.NewWorkspaceModel(db)
@@ -66,6 +71,7 @@ func main() {
 	handler := routes.Register(cfg, routes.Dependencies{
 		DB:     db,
 		Tokens: tokenService,
+		Cache:  cache,
 
 		API:      controllers.NewAPIController(workspaceModel),
 		Login:    authCtrl.NewLoginController(authRepo, tokenService),

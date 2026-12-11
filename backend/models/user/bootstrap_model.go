@@ -203,8 +203,9 @@ func (m *PostgresUserModel) loadMeetings(workspaceID string) ([]MeetingDTO, map[
 			mt.created_at
 		FROM meetings mt
 		LEFT JOIN templates tpl ON tpl.id = mt.template_id
-		WHERE mt.workspace_id::text = $1
+		WHERE mt.workspace_id = $1::uuid
 		ORDER BY mt.created_at DESC
+		LIMIT 50
 	`, workspaceID)
 	if err != nil {
 		return nil, nil, err
@@ -242,12 +243,13 @@ func (m *PostgresUserModel) loadMeetings(workspaceID string) ([]MeetingDTO, map[
 		return nil, nil, err
 	}
 
-	// Load all transcript segments for workspace meetings
+	// Load transcript segments only for the bounded bootstrap meetings slice (uses idx_transcript_segments_meeting_start)
 	segRows, err := m.db.Query(`
 		SELECT ts.id::text, ts.meeting_id::text, ts.speaker_label, ts.speaker_name, ts.start_sec, ts.end_sec, ts.text
 		FROM transcript_segments ts
-		JOIN meetings mt ON mt.id = ts.meeting_id
-		WHERE mt.workspace_id::text = $1
+		WHERE ts.meeting_id IN (
+			SELECT id FROM meetings WHERE workspace_id = $1::uuid ORDER BY created_at DESC LIMIT 50
+		)
 		ORDER BY ts.start_sec ASC
 	`, workspaceID)
 	if err == nil {
@@ -276,8 +278,9 @@ func (m *PostgresUserModel) loadComments(workspaceID string) ([]MeetingCommentDT
 		FROM meeting_comments mc
 		JOIN meetings mt ON mt.id = mc.meeting_id
 		LEFT JOIN users u ON u.id = mc.author_id
-		WHERE mt.workspace_id::text = $1
+		WHERE mt.workspace_id = $1::uuid
 		ORDER BY mc.created_at DESC
+		LIMIT 100
 	`, workspaceID)
 	if err != nil {
 		return nil, err
@@ -314,8 +317,9 @@ func (m *PostgresUserModel) loadTodos(workspaceID, currentUserID string) ([]Todo
 		FROM todos td
 		LEFT JOIN meetings mt ON mt.id = td.meeting_id
 		LEFT JOIN users u ON u.id = td.assignee_id
-		WHERE td.workspace_id::text = $1
+		WHERE td.workspace_id = $1::uuid
 		ORDER BY td.created_at DESC
+		LIMIT 100
 	`, workspaceID)
 	if err != nil {
 		return nil, err
@@ -564,8 +568,9 @@ func (m *PostgresUserModel) loadInvoices(workspaceID string) ([]InvoiceDTO, erro
 	rows, err := m.db.Query(`
 		SELECT id::text, category, payment_channel, gross_amount_idr, status, recorded_at
 		FROM financial_ledger
-		WHERE workspace_id::text = $1 AND entry_type = 'income'
+		WHERE workspace_id = $1::uuid AND entry_type = 'income'
 		ORDER BY recorded_at DESC
+		LIMIT 50
 	`, workspaceID)
 	if err != nil {
 		return nil, err

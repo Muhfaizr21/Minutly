@@ -272,16 +272,28 @@ func (m *PostgresOpsModel) ResolveQuotaRequest(requestID, action, actorID string
 }
 
 func (m *PostgresOpsModel) GetPipelineOverview() (PipelineOverviewDTO, error) {
+	return m.GetPipelineOverviewPaginated("", 1, 20)
+}
+
+func (m *PostgresOpsModel) GetPipelineOverviewPaginated(statusFilter string, page, limit int) (PipelineOverviewDTO, error) {
+	if page < 1 {
+		page = 1
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	offset := (page - 1) * limit
 	out := PipelineOverviewDTO{
 		DailySeries: make([]PipelineDailyPointDTO, 0),
 		Jobs:        make([]PipelineJobDTO, 0),
 	}
 
-	jobs, err := m.listPipelineJobs(50)
+	jobs, total, err := m.listPipelineJobsPaginated(statusFilter, limit, offset)
 	if err != nil {
 		return out, err
 	}
 	out.Jobs = jobs
+	out.Pagination = buildPageMeta(page, limit, total)
 
 	// Hourly buckets for today (00, 03, 06, 09, 12, 15, 18, 21)
 	buckets := []int{0, 3, 6, 9, 12, 15, 18, 21}
@@ -316,6 +328,28 @@ func (m *PostgresOpsModel) GetPipelineOverview() (PipelineOverviewDTO, error) {
 }
 
 func (m *PostgresOpsModel) listPipelineJobs(limit int) ([]PipelineJobDTO, error) {
+	jobs, _, err := m.listPipelineJobsPaginated("", limit, 0)
+	return jobs, err
+}
+
+func (m *PostgresOpsModel) listPipelineJobsPaginated(statusFilter string, limit, offset int) ([]PipelineJobDTO, int, error) {
+	dbStatus := ""
+	switch strings.ToLower(strings.TrimSpace(statusFilter)) {
+	case "berhasil", "completed":
+		dbStatus = "completed"
+	case "gagal", "failed":
+		dbStatus = "failed"
+	case "diproses", "queued", "processing":
+		dbStatus = "queued"
+	}
+
+	var total int
+	if err := m.db.QueryRow(`
+		SELECT COUNT(*) FROM job_logs WHERE ($1 = '' OR status = $1)
+	`, dbStatus).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
 	rows, err := m.db.Query(`
 		SELECT
 			jl.id::text, w.name, COALESCE(mt.title, 'Job Workspace'),
@@ -324,11 +358,12 @@ func (m *PostgresOpsModel) listPipelineJobs(limit int) ([]PipelineJobDTO, error)
 		FROM job_logs jl
 		JOIN workspaces w ON w.id = jl.workspace_id
 		LEFT JOIN meetings mt ON mt.id = jl.meeting_id
+		WHERE ($1 = '' OR jl.status = $1)
 		ORDER BY jl.created_at DESC
-		LIMIT $1
-	`, limit)
+		LIMIT $2 OFFSET $3
+	`, dbStatus, limit, offset)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 
@@ -339,7 +374,7 @@ func (m *PostgresOpsModel) listPipelineJobs(limit int) ([]PipelineJobDTO, error)
 		var durSec int
 		var createdAt time.Time
 		if err := rows.Scan(&rawID, &j.WorkspaceName, &j.MeetingTitle, &durSec, &stage, &status, &errMsg, &createdAt); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		j.ID = rawID
 		j.AudioDuration = fmt.Sprintf("%d mnt", maxIntVal(1, (durSec+59)/60))
@@ -349,7 +384,7 @@ func (m *PostgresOpsModel) listPipelineJobs(limit int) ([]PipelineJobDTO, error)
 		j.Timestamp = formatRelTime(createdAt)
 		out = append(out, j)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
 }
 
 func (m *PostgresOpsModel) RetryPipelineJob(jobID, actorID string) error {
@@ -443,6 +478,28 @@ func (m *PostgresOpsModel) GetAiCostRows() ([]AiCostRowDTO, error) {
 }
 
 func (m *PostgresOpsModel) GetAuditLogsOverview() (AuditLogsOverviewDTO, error) {
+	return m.GetAuditLogsOverviewPaginated("", 1, 20)
+}
+
+func (m *PostgresOpsModel) GetAuditLogsOverviewPaginated(severityFilter string, page, limit int) (AuditLogsOverviewDTO, error) {
+	if page < 1 {
+		page = 1
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	offset := (page - 1) * limit
+
+	dbSeverity := ""
+	switch strings.ToLower(strings.TrimSpace(severityFilter)) {
+	case "kritis", "critical":
+		dbSeverity = "critical"
+	case "peringatan", "warning":
+		dbSeverity = "warning"
+	case "info":
+		dbSeverity = "info"
+	}
+
 	out := AuditLogsOverviewDTO{
 		Series: make([]AuditSeverityDayDTO, 0, 7),
 		Logs:   make([]AuditLogDTO, 0),
@@ -482,13 +539,19 @@ func (m *PostgresOpsModel) GetAuditLogsOverview() (AuditLogsOverviewDTO, error) 
 		})
 	}
 
+	var total int
+	if err := m.db.QueryRow(`SELECT COUNT(*) FROM audit_logs WHERE ($1 = '' OR severity = $1)`, dbSeverity).Scan(&total); err != nil {
+		return out, err
+	}
+
 	lRows, err := m.db.Query(`
 		SELECT al.id::text, COALESCE(u.email, 'system@minutly.id'), al.action, al.target_type || ':' || al.target_id, al.reason, al.severity, al.created_at
 		FROM audit_logs al
 		LEFT JOIN users u ON u.id = al.actor_id
+		WHERE ($1 = '' OR al.severity = $1)
 		ORDER BY al.created_at DESC
-		LIMIT 60
-	`)
+		LIMIT $2 OFFSET $3
+	`, dbSeverity, limit, offset)
 	if err != nil {
 		return out, err
 	}
@@ -512,6 +575,7 @@ func (m *PostgresOpsModel) GetAuditLogsOverview() (AuditLogsOverviewDTO, error) 
 		l.CreatedAt = createdAt.In(wibLocation()).Format("02 Jan 2006 · 15:04") + " WIB"
 		out.Logs = append(out.Logs, l)
 	}
+	out.Pagination = buildPageMeta(page, limit, total)
 	return out, lRows.Err()
 }
 

@@ -1,4 +1,8 @@
-import { requestJson, type ApiEnvelope } from "@/lib/api-client";
+import {
+  requestJson,
+  type ApiEnvelope,
+  type PaginatedResponse,
+} from "@/lib/api-client";
 import type {
   ActionItem,
   CalendarEventItem,
@@ -97,6 +101,48 @@ export async function fetchUserBootstrap(): Promise<
     method: "GET",
     cache: "no-store",
   });
+}
+
+export async function fetchUserMeetingsPaginated(params?: {
+  readonly page?: number;
+  readonly limit?: number;
+  readonly q?: string;
+  readonly folder?: string;
+  readonly status?: string;
+  readonly tag?: string;
+}): Promise<ApiEnvelope<PaginatedResponse<MeetingItem>>> {
+  const qs = new URLSearchParams();
+  if (params?.page) qs.set("page", String(params.page));
+  if (params?.limit) qs.set("limit", String(params.limit));
+  if (params?.q?.trim()) qs.set("q", params.q.trim());
+  if (params?.folder && params.folder !== "ALL") qs.set("folder", params.folder);
+  if (params?.status && params.status !== "ALL") qs.set("status", params.status);
+  if (params?.tag && params.tag !== "ALL") qs.set("tag", params.tag);
+  const query = qs.toString();
+  return requestJson<PaginatedResponse<MeetingItem>>(
+    `/api/user/meetings${query ? `?${query}` : ""}`,
+    { method: "GET", cache: "no-store" },
+  );
+}
+
+export async function fetchUserTodosPaginated(params?: {
+  readonly page?: number;
+  readonly limit?: number;
+  readonly q?: string;
+  readonly status?: string;
+  readonly priority?: string;
+}): Promise<ApiEnvelope<PaginatedResponse<ActionItem>>> {
+  const qs = new URLSearchParams();
+  if (params?.page) qs.set("page", String(params.page));
+  if (params?.limit) qs.set("limit", String(params.limit));
+  if (params?.q?.trim()) qs.set("q", params.q.trim());
+  if (params?.status && params.status !== "ALL") qs.set("status", params.status);
+  if (params?.priority && params.priority !== "ALL") qs.set("priority", params.priority);
+  const query = qs.toString();
+  return requestJson<PaginatedResponse<ActionItem>>(
+    `/api/user/todos${query ? `?${query}` : ""}`,
+    { method: "GET", cache: "no-store" },
+  );
 }
 
 export async function apiCreateMeeting(payload: {

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"minutly-backend/config"
 	saModel "minutly-backend/models/superadmin"
 	"minutly-backend/views"
 	saView "minutly-backend/views/superadmin"
@@ -13,11 +14,18 @@ import (
 
 // WorkspacesController manages Superadmin tenant workspace endpoints (SRP & DIP).
 type WorkspacesController struct {
-	repo saModel.WorkspaceAdminRepository
+	repo  saModel.WorkspaceAdminRepository
+	cache config.RuntimeCache
 }
 
 func NewWorkspacesController(repo saModel.WorkspaceAdminRepository) *WorkspacesController {
-	return &WorkspacesController{repo: repo}
+	return &WorkspacesController{repo: repo, cache: config.NewNoopRuntimeCache()}
+}
+
+func (c *WorkspacesController) SetCache(cache config.RuntimeCache) {
+	if cache != nil {
+		c.cache = cache
+	}
 }
 
 func (c *WorkspacesController) HandleList(w http.ResponseWriter, r *http.Request) {
@@ -26,13 +34,17 @@ func (c *WorkspacesController) HandleList(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	records, err := c.repo.ListWorkspaces()
+	pg := views.ParsePagination(r, 20)
+	records, total, err := c.repo.ListWorkspacesPaginated(pg.Limit, pg.Offset, pg.Search, pg.Filter)
 	if err != nil {
 		views.Fail(w, http.StatusInternalServerError, "Gagal memuat data workspace dari PostgreSQL")
 		return
 	}
 
-	views.OK(w, "Daftar workspace berhasil dimuat", saView.PresentWorkspaces(records))
+	views.OK(w, "Daftar workspace berhasil dimuat", views.PaginatedResult[saView.TenantWorkspaceDTO]{
+		Items:      saView.PresentWorkspaces(records),
+		Pagination: views.BuildPaginationMeta(pg.Page, pg.Limit, total),
+	})
 }
 
 type adjustQuotaRequest struct {
@@ -104,5 +116,6 @@ func (c *WorkspacesController) HandleToggleSuspend(w http.ResponseWriter, r *htt
 		return
 	}
 
+	c.cache.InvalidateWorkspace(r.Context(), req.WorkspaceID)
 	views.OK(w, "Status workspace diperbarui", map[string]string{"status": nextStatus})
 }

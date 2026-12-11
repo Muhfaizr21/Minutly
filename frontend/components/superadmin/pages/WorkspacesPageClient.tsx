@@ -15,16 +15,20 @@ import {
   adjustWorkspaceQuota,
   fetchSuperadminWorkspaces,
   toggleWorkspaceSuspend,
+  type PaginationMeta,
 } from "@/lib/api-client";
 import type { TenantWorkspace } from "@/types/superadmin";
 import { PageHeaderBar } from "@/components/superadmin/PageHeaderBar";
 import { AdminModal } from "@/components/superadmin/AdminModal";
+import { PaginationBar } from "@/components/ui/PaginationBar";
 
 const CARD =
   "rounded-xl border border-gray-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]";
 
 export function WorkspacesPageClient() {
   const [workspaces, setWorkspaces] = useState<readonly TenantWorkspace[]>([]);
+  const [pagination, setPagination] = useState<PaginationMeta | null>(null);
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [apiError, setApiError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -42,12 +46,18 @@ export function WorkspacesPageClient() {
     setLoading(true);
     setApiError(null);
     try {
-      const res = await fetchSuperadminWorkspaces();
+      const res = await fetchSuperadminWorkspaces({
+        page,
+        limit: 20,
+        q: search,
+        plan: planFilter,
+      });
       if (!res.success || !res.data) {
         setApiError(res.error ?? "Gagal memuat data workspace dari server.");
         return;
       }
-      setWorkspaces(res.data);
+      setWorkspaces(res.data.items);
+      setPagination(res.data.pagination);
     } catch {
       setApiError(
         "Tidak dapat terhubung ke backend Golang (http://localhost:8080).",
@@ -55,18 +65,24 @@ export function WorkspacesPageClient() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [page, search, planFilter]);
 
   useEffect(() => {
     let active = true;
-    fetchSuperadminWorkspaces()
+    fetchSuperadminWorkspaces({
+      page,
+      limit: 20,
+      q: search,
+      plan: planFilter,
+    })
       .then((res) => {
         if (!active) return;
         if (!res.success || !res.data) {
           setApiError(res.error ?? "Gagal memuat data workspace dari server.");
           return;
         }
-        setWorkspaces(res.data);
+        setWorkspaces(res.data.items);
+        setPagination(res.data.pagination);
         setApiError(null);
       })
       .catch(() => {
@@ -82,17 +98,9 @@ export function WorkspacesPageClient() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [page, search, planFilter]);
 
-  const filtered = workspaces.filter((ws) => {
-    const matchPlan = planFilter === "Semua" || ws.plan === planFilter;
-    const q = search.trim().toLowerCase();
-    const matchQuery =
-      !q ||
-      ws.name.toLowerCase().includes(q) ||
-      ws.ownerEmail.toLowerCase().includes(q);
-    return matchPlan && matchQuery;
-  });
+  const filtered = workspaces;
 
   const handleOpenQuotaModal = (ws: TenantWorkspace) => {
     setQuotaModalWs(ws);
@@ -268,7 +276,10 @@ export function WorkspacesPageClient() {
               <input
                 type="text"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
                 placeholder="Cari nama workspace atau email..."
                 className="h-9 w-full rounded-lg border border-gray-200 pl-9 pr-3 text-xs focus:border-[#F26522] focus:outline-none"
               />
@@ -279,7 +290,10 @@ export function WorkspacesPageClient() {
                 <button
                   key={tier}
                   type="button"
-                  onClick={() => setPlanFilter(tier)}
+                  onClick={() => {
+                    setPlanFilter(tier);
+                    setPage(1);
+                  }}
                   className={`rounded-md px-2.5 py-1 text-xs font-bold cursor-pointer ${
                     planFilter === tier
                       ? "bg-[#F26522] text-white"
@@ -390,6 +404,12 @@ export function WorkspacesPageClient() {
               </tbody>
             </table>
           </div>
+
+          <PaginationBar
+            pagination={pagination}
+            onPageChange={setPage}
+            itemLabel="workspace"
+          />
         </div>
       </div>
 

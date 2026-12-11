@@ -10,11 +10,18 @@ import (
 )
 
 type SysConfigController struct {
-	repo *saModel.PostgresOpsModel
+	repo  *saModel.PostgresOpsModel
+	cache config.RuntimeCache
 }
 
 func NewSysConfigController(repo *saModel.PostgresOpsModel) *SysConfigController {
-	return &SysConfigController{repo: repo}
+	return &SysConfigController{repo: repo, cache: config.NewNoopRuntimeCache()}
+}
+
+func (c *SysConfigController) SetCache(cache config.RuntimeCache) {
+	if cache != nil {
+		c.cache = cache
+	}
 }
 
 func (c *SysConfigController) HandleGet(w http.ResponseWriter, r *http.Request) {
@@ -48,5 +55,6 @@ func (c *SysConfigController) HandleUpdate(w http.ResponseWriter, r *http.Reques
 		views.Fail(w, http.StatusInternalServerError, "Gagal memperbarui konfigurasi sistem")
 		return
 	}
+	c.cache.InvalidateSetting(r.Context(), "maintenance_mode")
 	views.OK(w, "Konfigurasi sistem diperbarui dan langsung berlaku global", nil)
 }

@@ -11,12 +11,14 @@ import {
   YAxis,
 } from "recharts";
 import { ShieldAlert } from "lucide-react";
+import type { PaginationMeta } from "@/lib/api-client";
 import {
   fetchSuperadminAuditLogs,
   type AuditLogsOverviewData,
 } from "@/lib/superadmin-api";
 import { exportRowsToCsv } from "@/lib/csv-export";
 import { PageHeaderBar } from "@/components/superadmin/PageHeaderBar";
+import { PaginationBar } from "@/components/ui/PaginationBar";
 
 const CARD =
   "rounded-xl border border-gray-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]";
@@ -26,27 +28,31 @@ export function AuditLogsPageClient() {
     series: [],
     logs: [],
   });
+  const [pagination, setPagination] = useState<PaginationMeta | null>(null);
+  const [page, setPage] = useState(1);
   const [severityFilter, setSeverityFilter] = useState<
     "Semua" | "Info" | "Peringatan" | "Kritis"
   >("Semua");
 
   useEffect(() => {
     let active = true;
-    fetchSuperadminAuditLogs()
+    fetchSuperadminAuditLogs({
+      page,
+      limit: 20,
+      severity: severityFilter,
+    })
       .then((res) => {
         if (!active || !res.success || !res.data) return;
         setData(res.data);
+        setPagination(res.data.pagination ?? null);
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, []);
+  }, [page, severityFilter]);
 
-  const filtered =
-    severityFilter === "Semua"
-      ? data.logs
-      : data.logs.filter((l) => l.severity === severityFilter);
+  const filtered = data.logs;
 
   const handleExportCsv = () => {
     exportRowsToCsv(
@@ -140,7 +146,10 @@ export function AuditLogsPageClient() {
                   <button
                     key={sv}
                     type="button"
-                    onClick={() => setSeverityFilter(sv)}
+                    onClick={() => {
+                      setSeverityFilter(sv);
+                      setPage(1);
+                    }}
                     className={`rounded-md px-2.5 py-1 text-xs font-bold cursor-pointer ${
                       severityFilter === sv
                         ? "bg-[#F26522] text-white"
@@ -195,6 +204,12 @@ export function AuditLogsPageClient() {
               ))}
             </div>
           )}
+
+          <PaginationBar
+            pagination={pagination}
+            onPageChange={setPage}
+            itemLabel="log audit"
+          />
         </div>
       </div>
     </div>
